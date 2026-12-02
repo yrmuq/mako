@@ -6,8 +6,9 @@ mode="${2:?platform}"
 scratch="$(mktemp -d)"
 trap 'jobs -pr | xargs -r kill 2>/dev/null || true; rm -rf "$scratch"' EXIT
 export XDG_RUNTIME_DIR="$scratch/runtime" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data"
+export XDG_STATE_HOME="$scratch/state"
 export APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1
-mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
 
 case "$mode" in
     x11)
@@ -29,6 +30,12 @@ case "$mode" in
     wayland)
         unset DISPLAY WAYLAND_DISPLAY
         export XDG_SESSION_TYPE=wayland WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+        if [[ "${MAKO_CHANNEL:-draft}" == draft ]]; then
+            mkdir "$XDG_STATE_HOME/mako"
+            cat > "$XDG_STATE_HOME/mako/scene.json" <<'SCENE'
+{"version":1,"chibis":["bear-girl","builtin.lion-girl","builtin.kazuki-yasaka"],"winter":{"year":null,"piles":[],"snowman":null}}
+SCENE
+        fi
         cat > "$scratch/sway.conf" <<'CONF'
 xwayland disable
 output HEADLESS-1 mode 960x540
@@ -54,8 +61,9 @@ CONF
                 if grep -Eq 'get_layer_surface\(.*"mako"' "$scratch/app.log" &&
                     grep -Eq 'wl_surface[@#].*attach\(wl_buffer[@#]' "$scratch/app.log"; then
                     echo 'Verified native Wayland mako layer surface'
-                    sleep .5
-                    if command -v cwebp >/dev/null && grim -o HEADLESS-1 "$scratch/screenshot.png"; then
+                    if [[ "${MAKO_CHANNEL:-draft}" == draft ]]; then
+                        sleep 1
+                        grim -o HEADLESS-1 "$scratch/screenshot.png"
                         cwebp -quiet -q 87 "$scratch/screenshot.png" -o dist/screenshot.webp
                     fi
                     exit 0

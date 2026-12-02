@@ -16,7 +16,15 @@ runs:
         echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libfontconfig1-dev file zsync
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        x11_libraries="$(mktemp -d "$RUNNER_TEMP/mako-x11.XXXXXXXX")"
+        cd "$x11_libraries"
+        apt-get download libxkbcommon-x11-0 libxcb-xkb1
+        for deb in ./*.deb; do
+          dpkg-deb --extract "$deb" bundle
+        done
+        echo "MAKO_X11_BUNDLE=$x11_libraries/bundle/usr" >> "$GITHUB_ENV"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      id: cache
       if: env.MAKO_SKIP_CACHE != 'true'
       with:
         path: |
@@ -31,10 +39,21 @@ runs:
         sh packaging/check.sh
         sh packaging/appimage/build.sh
         sh packaging/appimage/check.sh
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      if: env.MAKO_SKIP_CACHE != 'true' && steps.cache.outputs.cache-hit != 'true'
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+          packaging/appimage/build/cache
+        key: ${{ steps.cache.outputs.cache-primary-key }}
     - name: Verify native Linux startup
       shell: bash
       run: |
         sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils sway grim webp dbus-x11
+        status=0
         xvfb-run -a -s '-screen 0 960x540x24 +extension COMPOSITE' dbus-run-session -- \
-          bash packaging/appimage/smoke.sh dist/mako-x86_64.AppImage x11
-        dbus-run-session -- bash packaging/appimage/smoke.sh dist/mako-x86_64.AppImage wayland
+          bash packaging/appimage/smoke.sh dist/mako-x86_64.AppImage x11 || status=1
+        dbus-run-session -- bash packaging/appimage/smoke.sh dist/mako-x86_64.AppImage wayland || status=1
+        exit "$status"

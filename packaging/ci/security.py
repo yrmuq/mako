@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Read Trivy findings, verify available Cargo fixes and confirm rescans."""
+import base64
 import json
 import os
 import re
@@ -62,6 +63,10 @@ def fixed_version(platform, issue):
 def report(folder, sha, release):
     rows = list(findings(folder, sha))
     blockers = []
+    active = {tuple(line.split("\t")) for line in
+              (Path(folder) / "linux-packages.tsv").read_text().splitlines()}
+    if not active:
+        raise SystemExit("MAKO-CI-0033: The Linux build inventory is empty")
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as out:
         out.write(f"## Trivy on `{sha}`\n\n")
         if rows:
@@ -70,10 +75,12 @@ def report(folder, sha, release):
         else:
             out.write("No vulnerability findings.\n")
         for platform, item in rows:
-            if release and item["Severity"] in {"HIGH", "CRITICAL"}:
+            affects_linux = platform == "cargo" and (item["PkgName"], item["InstalledVersion"]) in active
+            if release and affects_linux and item["Severity"] in {"HIGH", "CRITICAL"}:
                 if fixed_version(platform, item):
                     blockers.append(item["VulnerabilityID"])
-            values = [item["Severity"], item["VulnerabilityID"], item["PkgName"], platform,
+            target = "Cargo / x86_64 Linux" if affects_linux else f"{platform} / lockfile"
+            values = [item["Severity"], item["VulnerabilityID"], item["PkgName"], target,
                       item["InstalledVersion"], item.get("FixedVersion") or "Unfixed"]
             safe = [str(x).replace("\n", " ").replace("|", "&#124;")
                     .replace("<", "&lt;").replace(">", "&gt;") for x in values]
@@ -114,15 +121,41 @@ def update_direct_requirement(path, package, fixed):
     return changed
 
 
+def offered_locks():
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not repo:
+        return
+    endpoint = f"repos/{repo}/pulls?state=open&base=deps&per_page=100"
+    pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", endpoint]))
+    for pr in (pr for page in pages for pr in page):
+        head = pr["head"]
+        if pr["draft"] or not head["repo"] or head["repo"]["full_name"] != repo:
+            continue
+        if pr["user"]["login"] not in {"dependabot[bot]", "github-actions[bot]"}:
+            continue
+        commit = head["sha"]
+        if not re.fullmatch(r"[a-f0-9]{40}", commit):
+            continue
+        path = f"repos/{repo}/contents/Cargo.lock?ref={commit}"
+        result = subprocess.run(["gh", "api", path], capture_output=True, check=True)
+        record = json.loads(result.stdout)
+        if record.get("encoding") != "base64":
+            raise SystemExit("MAKO-CI-0032: Could not verify an open dependency lockfile")
+        data = tomllib.loads(base64.b64decode(record["content"]).decode())
+        yield pr["number"], {(p["name"], p["version"]) for p in data["package"]}
+
+
 def resolve_one(manifest, lock, name, installed, fixed):
     old_manifest, old_lock = manifest.read_bytes(), lock.read_bytes()
     command = ["cargo", "update", "-p", f"{name}@{installed}", "--precise", fixed]
-    if subprocess.run(command, capture_output=True).returncode:
+    cargo_env = {key: value for key, value in os.environ.items()
+                 if key not in {"GH_TOKEN", "GITHUB_TOKEN"}}
+    if subprocess.run(command, capture_output=True, env=cargo_env).returncode:
         manifest.write_bytes(old_manifest)
         lock.write_bytes(old_lock)
         if not update_direct_requirement(manifest, name, fixed):
             return False
-        if subprocess.run(command, capture_output=True).returncode:
+        if subprocess.run(command, capture_output=True, env=cargo_env).returncode:
             manifest.write_bytes(old_manifest)
             lock.write_bytes(old_lock)
             return False
@@ -141,8 +174,14 @@ def propose(folder, sha, advisories):
         if fixed:
             by_package.setdefault((package, installed), {})[advisory] = fixed
     updated = []
+    existing = list(offered_locks()) if by_package else []
     for (name, installed), issues in by_package.items():
         fixed = max(issues.values(), key=lambda value: tuple(map(int, value.split("."))))
+        offer = next((pr for pr, packages in existing
+                      if (name, installed) not in packages and (name, fixed) in packages), None)
+        if offer is not None:
+            print(f"{name} {fixed}: already proposed in dependency PR #{offer}")
+            continue
         if resolve_one(manifest, lock, name, installed, fixed):
             updated.extend({"advisory": advisory, "package": name, "fixed": fixed,
                             "installed": installed} for advisory in issues)

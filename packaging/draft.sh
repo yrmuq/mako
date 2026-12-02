@@ -31,4 +31,10 @@ extra=$(gh api "repos/$repo/releases/$id/assets" --jq '.[] | select(.name != "ma
 for asset in $extra; do
     gh api -X DELETE "repos/$repo/releases/assets/$asset"
 done
+test "$(gh api "repos/$repo/releases/$id" --jq .target_commitish)" = "$commit"
+for name in mako-x86_64.AppImage mako-x86_64.AppImage.sha256; do
+    expected=$(sha256sum "dist/$name" | cut -d ' ' -f1)
+    actual=$(gh api "repos/$repo/releases/$id/assets" --jq ".[] | select(.name == \"$name\" and .state == \"uploaded\") | .digest")
+    test "$actual" = "sha256:$expected"
+done
 gh api "repos/$repo/releases/$id" --jq .html_url

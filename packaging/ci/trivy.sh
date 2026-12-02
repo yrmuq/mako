@@ -20,4 +20,15 @@ args=(--cache-dir "$scratch/cache" --timeout 15m)
 "$scratch/trivy" fs "${args[@]}" --download-db-only
 "$scratch/trivy" fs "${args[@]}" --skip-db-update --scanners vuln --list-all-pkgs \
     --format json --output "$output/repository.json" "$target"
+workspace="$scratch/cargo"
+mkdir -p "$workspace/src"
+cp "$target/Cargo.toml" "$target/Cargo.lock" "$workspace/"
+touch "$workspace/src/main.rs"
+toolchain="$(cat "$(dirname "$0")/rust-version")"
+rustup toolchain install "$toolchain" --profile minimal
+RUSTUP_TOOLCHAIN="$toolchain" cargo tree --locked --manifest-path "$workspace/Cargo.toml" \
+    --target x86_64-unknown-linux-gnu --edges normal,build --prefix none --format '{p}' |
+    awk '$2 ~ /^v[0-9]/ { print $1 "\t" substr($2,2) }' |
+    sort -u > "$output/linux-packages.tsv"
+test -s "$output/linux-packages.tsv"
 printf '%s\n' "$sha" > "$output/source"

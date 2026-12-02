@@ -56,6 +56,26 @@ ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 done
 
+# Winit loads the XKB X11 module at runtime, so it is absent from the binary's ldd output.
+for library in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+    if [ -n "${MAKO_X11_BUNDLE:-}" ]; then
+        source="$MAKO_X11_BUNDLE/lib/x86_64-linux-gnu/$library"
+    else
+        source="$(ldconfig -p | awk -v name="$library" '$1 == name && /x86-64/ { print $NF; exit }')"
+    fi
+    if [ ! -f "$source" ]; then
+        echo "MAKO-CI-0034: Missing X11 packaging library $library" >&2
+        exit 1
+    fi
+    cp -L "$source" "$APPDIR/usr/lib/$library"
+done
+for package in libxkbcommon-x11-0 libxcb-xkb1; do
+    copyright="${MAKO_X11_BUNDLE:-/usr}/share/doc/$package/copyright"
+    if [ -r "$copyright" ]; then
+        cp "$copyright" "$APPDIR/usr/share/doc/mako/$package-LICENSE.txt"
+    fi
+done
+
 cp "$PACK/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
 cp "$ROOT/packaging/io.github.yrmuq.mako.desktop" "$APPDIR/mako.desktop"

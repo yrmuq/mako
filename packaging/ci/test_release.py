@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import os
 import unittest
 from unittest.mock import patch
 
 from appimage_channel import IMAGE, choose
 from release import cutoff, next_prerelease
 from security import fixed_version
+from version import write_version
 
 
 class ReleaseTests(unittest.TestCase):
@@ -26,6 +30,22 @@ class ReleaseTests(unittest.TestCase):
         releases = [release("v0.2.9"), release("v0.2.10"), release("v0.3.0", draft=True)]
         self.assertEqual(choose(releases)[0], "v0.2.10")
         self.assertEqual(choose(releases + [release("v0.3.0")])[0], "v0.3.0")
+
+    def test_version_bump_keeps_dependency_versions(self):
+        previous = Path.cwd()
+        with TemporaryDirectory() as work:
+            os.chdir(work)
+            try:
+                Path("Cargo.toml").write_text('[package]\nname = "mako"\nversion = "0.1.0"\n')
+                Path("Cargo.lock").write_text('[[package]]\nname = "mako"\nversion = "0.1.0"\n'
+                                             '[[package]]\nname = "crate"\nversion = "2.0.0"\n')
+                write_version("0.2.0")
+                self.assertIn('version = "0.2.0"', Path("Cargo.toml").read_text())
+                self.assertIn('name = "mako"\nversion = "0.2.0"', Path("Cargo.lock").read_text())
+                self.assertIn('name = "crate"\nversion = "2.0.0"', Path("Cargo.lock").read_text())
+                self.assertEqual(Path("VERSION").read_text(), "0.2.0\n")
+            finally:
+                os.chdir(previous)
 
     @patch("security.published", side_effect=lambda _, version: version == "1.3.0")
     def test_only_a_released_cargo_fix_passes_verification(self, _):

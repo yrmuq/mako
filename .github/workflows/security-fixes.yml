@@ -52,7 +52,7 @@ jobs:
           git -C "$work" init -q
           git -C "$work" add Cargo.toml Cargo.lock
           cd "$work"
-          env -u GH_TOKEN python3 "$GITHUB_WORKSPACE/packaging/ci/security.py" propose \
+          python3 "$GITHUB_WORKSPACE/packaging/ci/security.py" propose \
             "$RUNNER_TEMP/scan-report" "$source" "$RUNNER_TEMP/advisories.json"
           git diff --binary -- Cargo.lock Cargo.toml > "$RUNNER_TEMP/security.patch"
           if [[ -s "$RUNNER_TEMP/security.patch" ]]; then

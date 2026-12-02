@@ -17,11 +17,11 @@ def number(value):
 def write_version(value):
     number(value)
     for name, anchor in (
-        ("Cargo.toml", r'(?m)^\[package\]\nname = "mako"\nversion = "'),
-        ("Cargo.lock", r'(?m)^\[\[package\]\]\nname = "mako"\nversion = "'),
+        ("Cargo.toml", r'^\[package\]\nname = "mako"\nversion = "'),
+        ("Cargo.lock", r'^\[\[package\]\]\nname = "mako"\nversion = "'),
     ):
         path = Path(name)
-        content, count = re.subn(f'({anchor})[^"\n]+(")', rf'\g<1>{value}\2', path.read_text())
+        content, count = re.subn(f'({anchor})[^"\n]+(")', rf'\g<1>{value}\2', path.read_text(), flags=re.MULTILINE)
         if count != 1:
             raise SystemExit(f"MAKO-CI-0013: Could not identify mako's version in {name}")
         path.write_text(content)

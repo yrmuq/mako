@@ -34,6 +34,8 @@ def replace(path, key, value):
 
 
 tool, digest = asset("AppImage/appimagetool", lambda name: name == "appimagetool-x86_64.AppImage")
+if not re.fullmatch(r"continuous|v?\d+\.\d+\.\d+", tool):
+    raise SystemExit("MAKO-CI-0034: Unexpected appimagetool release tag")
 url = f"https://github.com/AppImage/appimagetool/releases/download/{tool}/appimagetool-x86_64.AppImage"
 replace("packaging/appimage/build.sh", "TOOL_URL", url)
 replace("packaging/appimage/build.sh", "TOOL_SHA", digest)

@@ -4,6 +4,9 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 ARCH=$(uname -m)
 . packaging/appimage/channel.sh
 image=mako-$ARCH.AppImage
+for lib in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+    test -f "packaging/appimage/build/AppDir/usr/lib/$lib"
+done
 for lib in packaging/appimage/build/AppDir/usr/lib/libfontconfig.so*; do
     if [ -e "$lib" ]; then
         echo "MAKO-CI-0004: Fontconfig must come from the host: $lib" >&2

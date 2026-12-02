@@ -70,8 +70,6 @@ jobs:
       group: mako-distribution-upload
       queue: max
       cancel-in-progress: false
-    outputs:
-      dev: ${{ steps.publish.outputs.dev }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -85,8 +83,7 @@ jobs:
         with:
           name: stable-appimage
           path: dist
-      - name: Publish stable and synchronize the version
-        id: publish
+      - name: Publish stable
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -105,9 +102,30 @@ jobs:
           fi
           git push --atomic origin "$BUILD:refs/heads/main" "refs/tags/$TAG"
           sh packaging/ci/publish.sh "$TAG" stable
-          # Pushes by GITHUB_TOKEN do not trigger sync-deps or the dev build.
-          sh packaging/ci/sync-branch.sh deps
-          dev="$(sh packaging/ci/sync-branch.sh dev)"
+  sync:
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: mako-dependency-merge
+      queue: max
+      cancel-in-progress: false
+    outputs:
+      dev: ${{ steps.sync.outputs.dev }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.prepare.outputs.build }}
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Synchronize main into deps and dev
+        id: sync
+        run: |
+          set -euo pipefail
+          cp packaging/ci/sync-branch.sh "$RUNNER_TEMP/sync-branch.sh"
+          sh "$RUNNER_TEMP/sync-branch.sh" deps
+          dev="$(sh "$RUNNER_TEMP/sync-branch.sh" dev)"
           echo "dev=$dev" >> "$GITHUB_OUTPUT"
   channel:
     needs: publish
@@ -117,9 +135,9 @@ jobs:
       pages: write
       id-token: write
   refresh-dev:
-    needs: publish
+    needs: sync
     uses: ./.github/workflows/dev.yml
     permissions:
       contents: write
     with:
-      source: ${{ needs.publish.outputs.dev }}
+      source: ${{ needs.sync.outputs.dev }}
