@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use slint::winit_030::winit::{dpi::PhysicalPosition, window::Window};
 use x11rb::{connection::Connection, protocol::xproto::ConnectionExt};
-use zbus::blocking::{connection::Builder, Connection as Bus, Proxy};
+use zbus::{connection::Builder, Connection as Bus, Proxy};
 
 const SERVICE: &str = "org.kde.KWin";
 const LEGACY_SCRIPT: &str = "mako-tray-placement";
@@ -42,9 +42,11 @@ fn ready_connection(
     ready: SyncSender<()>,
     fullscreen: Sender<Vec<FullscreenOutput>>,
 ) -> zbus::Result<Bus> {
-    Builder::session()?
-        .serve_at(PLACER, Placer { ready, fullscreen })?
-        .build()
+    zbus::block_on(
+        Builder::session()
+            .serve_at(PLACER, Placer { ready, fullscreen })
+            .build(),
+    )
 }
 
 pub struct Kwin {
@@ -67,7 +69,6 @@ impl Kwin {
             .tempfile()?;
         writeln!(script, "const makoReadyBus = {destination};")?;
         script.write_all(include_bytes!("../ui/place.js"))?;
-        let scripting = Proxy::new(&bus, SERVICE, "/Scripting", "org.kde.kwin.Scripting")?;
         let name = script.path().to_str().ok_or("invalid KWin script path")?;
         let plugin = script
             .path()
@@ -75,8 +76,16 @@ impl Kwin {
             .and_then(|stem| stem.to_str())
             .ok_or("invalid KWin script name")?
             .to_owned();
-        let _ = scripting.call::<_, _, bool>("unloadScript", &(LEGACY_SCRIPT,));
-        let id: i32 = scripting.call("loadScript", &(name, plugin.as_str()))?;
+        let id = zbus::block_on(async {
+            let scripting =
+                Proxy::new(&bus, SERVICE, "/Scripting", "org.kde.kwin.Scripting").await?;
+            let _ = scripting
+                .call::<_, _, bool>("unloadScript", &(LEGACY_SCRIPT,))
+                .await;
+            scripting
+                .call::<_, _, i32>("loadScript", &(name, plugin.as_str()))
+                .await
+        })?;
         if id < 0 {
             return Err("KWin rejected the positioning script".into());
         }
@@ -86,11 +95,16 @@ impl Kwin {
             _script: script,
         };
         let path = format!("/Scripting/Script{id}");
-        let object = Proxy::new(&bus, SERVICE, path.as_str(), "org.kde.kwin.Script")?;
-        if object.call::<_, _, ()>("run", &()).is_err() {
-            Proxy::new(&bus, SERVICE, format!("/{id}"), "org.kde.kwin.Script")?
-                .call::<_, _, ()>("run", &())?;
-        }
+        zbus::block_on(async {
+            let object = Proxy::new(&bus, SERVICE, path.as_str(), "org.kde.kwin.Script").await?;
+            if object.call::<_, _, ()>("run", &()).await.is_err() {
+                Proxy::new(&bus, SERVICE, format!("/{id}"), "org.kde.kwin.Script")
+                    .await?
+                    .call::<_, _, ()>("run", &())
+                    .await?;
+            }
+            Ok::<(), zbus::Error>(())
+        })?;
         registered
             .recv_timeout(Duration::from_secs(3))
             .map_err(|_| "KWin did not initialize the tray positioning script")?;
@@ -100,11 +114,15 @@ impl Kwin {
 
 impl Drop for Kwin {
     fn drop(&mut self) {
-        if let Ok(scripting) =
-            Proxy::new(&self.bus, SERVICE, "/Scripting", "org.kde.kwin.Scripting")
-        {
-            let _ = scripting.call::<_, _, bool>("unloadScript", &(self.plugin.as_str(),));
-        }
+        zbus::block_on(async {
+            if let Ok(scripting) =
+                Proxy::new(&self.bus, SERVICE, "/Scripting", "org.kde.kwin.Scripting").await
+            {
+                let _ = scripting
+                    .call::<_, _, bool>("unloadScript", &(self.plugin.as_str(),))
+                    .await;
+            }
+        });
     }
 }
 
@@ -162,20 +180,28 @@ mod tests {
         let (ready, registered) = mpsc::sync_channel(1);
         let (fullscreen, updates) = mpsc::channel();
         let service = ready_connection(ready, fullscreen).expect("start the placement callback");
-        let caller = Bus::session().expect("connect as the placement script");
-        let proxy = Proxy::new(
-            &caller,
-            service.unique_name().unwrap().as_str(),
-            PLACER,
-            "io.github.yrmuq.mako.Placer",
-        )
-        .unwrap();
-
-        proxy.call::<_, _, ()>("Ready", &()).unwrap();
+        let destination = service.unique_name().unwrap().as_str().to_owned();
+        let caller = std::thread::spawn(move || {
+            zbus::block_on(async {
+                let caller = Bus::session()
+                    .await
+                    .expect("connect as the placement script");
+                let proxy = Proxy::new(
+                    &caller,
+                    destination.as_str(),
+                    PLACER,
+                    "io.github.yrmuq.mako.Placer",
+                )
+                .await
+                .unwrap();
+                proxy.call::<_, _, ()>("Ready", &()).await.unwrap();
+                proxy
+                    .call::<_, _, ()>("Fullscreen", &("[{\"name\":\"DP-1\",\"x\":1920,\"y\":0}]",))
+                    .await
+                    .unwrap();
+            });
+        });
         registered.recv_timeout(Duration::from_secs(3)).unwrap();
-        proxy
-            .call::<_, _, ()>("Fullscreen", &("[{\"name\":\"DP-1\",\"x\":1920,\"y\":0}]",))
-            .unwrap();
         assert_eq!(
             updates.recv_timeout(Duration::from_secs(3)).unwrap(),
             [FullscreenOutput {
@@ -184,5 +210,6 @@ mod tests {
                 y: 0
             }]
         );
+        caller.join().unwrap();
     }
 }
