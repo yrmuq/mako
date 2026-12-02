@@ -1,0 +1,89 @@
+name: Triage Trivy findings
+on:
+  workflow_run:
+    workflows: [Trivy]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mako-security-proposals
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.path == '.github/workflows/trivy.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      source: ${{ steps.resolve.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Verify the report and resolve released fixes
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN" --name trivy-report --dir "$RUNNER_TEMP/scan-report"
+          git fetch origin refs/heads/deps
+          source="$(git rev-parse FETCH_HEAD)"
+          [[ "$(cat "$RUNNER_TEMP/scan-report/source")" == "$source" ]] || exit 0
+          rustup toolchain install "$(cat packaging/ci/rust-version)" --profile minimal
+          export RUSTUP_TOOLCHAIN="$(cat packaging/ci/rust-version)"
+          work="$RUNNER_TEMP/crates"
+          mkdir "$work"
+          git show "$source:Cargo.toml" > "$work/Cargo.toml"
+          git show "$source:Cargo.lock" > "$work/Cargo.lock"
+          mkdir "$work/src"
+          touch "$work/src/main.rs"
+          git -C "$work" init -q
+          git -C "$work" add Cargo.toml Cargo.lock
+          cd "$work"
+          env -u GH_TOKEN python3 "$GITHUB_WORKSPACE/packaging/ci/security.py" propose \
+            "$RUNNER_TEMP/scan-report" "$source" "$RUNNER_TEMP/advisories.json"
+          git diff --binary -- Cargo.lock Cargo.toml > "$RUNNER_TEMP/security.patch"
+          if [[ -s "$RUNNER_TEMP/security.patch" ]]; then
+            echo "source=$source" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.resolve.outputs.source != ''
+        with:
+          name: security-update
+          path: |
+            ${{ runner.temp }}/security.patch
+            ${{ runner.temp }}/advisories.json
+          if-no-files-found: error
+  propose:
+    needs: resolve
+    if: needs.resolve.outputs.source != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: security-update
+          path: ${{ runner.temp }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.resolve.outputs.source }}
+        run: python3 packaging/ci/propose.py security-fixes "$RUNNER_TEMP/security.patch" "$SOURCE"

@@ -1,0 +1,111 @@
+name: Weekly dependency prerelease
+on:
+  schedule:
+    - cron: "0 17 * * 5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mako-weekly-prerelease
+  cancel-in-progress: false
+
+jobs:
+  reserve:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      source: ${{ steps.release.outputs.source }}
+      build: ${{ steps.release.outputs.build }}
+      tag: ${{ steps.release.outputs.tag }}
+      publication: ${{ steps.release.outputs.publication }}
+      published: ${{ steps.release.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 packaging/ci/release.py weekly
+  scan:
+    needs: reserve
+    if: needs.reserve.outputs.source != '' && needs.reserve.outputs.published == 'false'
+    uses: ./.github/workflows/trivy.yml
+    with:
+      source: ${{ needs.reserve.outputs.source }}
+  build:
+    needs: [reserve, scan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      MAKO_CHANNEL: prerelease
+      MAKO_ASSET_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.reserve.outputs.tag }}/mako-x86_64.AppImage
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.reserve.outputs.build }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: trivy-report
+          path: ${{ runner.temp }}/scan-report
+      - name: Verify the source snapshot
+        env:
+          SOURCE: ${{ needs.reserve.outputs.source }}
+        run: |
+          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          test "$(cat "$RUNNER_TEMP/scan-report/source")" = "$SOURCE"
+      - uses: ./.github/actions/build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: weekly-appimage
+          path: dist/mako-x86_64.AppImage*
+          if-no-files-found: error
+  publish:
+    needs: [reserve, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: mako-distribution-upload
+      queue: max
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: weekly-appimage
+          path: dist
+      - name: Publish the frozen weekly build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.reserve.outputs.tag }}
+          BUILD: ${{ needs.reserve.outputs.build }}
+          PUBLICATION: ${{ needs.reserve.outputs.publication }}
+        run: |
+          set -euo pipefail
+          git fetch origin --tags
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git tag "$TAG" "$BUILD"
+            git push origin "refs/tags/$TAG"
+          fi
+          test "$(git rev-parse "$TAG^{commit}")" = "$BUILD"
+          sh packaging/ci/publish.sh "$TAG" prerelease
+          git tag "$PUBLICATION" "$BUILD"
+          git push origin "refs/tags/$PUBLICATION"
+  channel:
+    needs: [reserve, publish]
+    if: always() && (needs.publish.result == 'success' || needs.reserve.outputs.published == 'true')
+    uses: ./.github/workflows/appimage-channel.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

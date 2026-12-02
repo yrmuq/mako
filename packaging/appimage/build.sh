@@ -67,12 +67,13 @@ cp "$APPDIR/mako.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/mako.svg"
 OUT="$DIST/mako-$ARCH.AppImage"
 cd "$DIST"
 set -- "mako-$ARCH.AppImage"
-if [ "${MAKO_DEV_DRAFT:-false}" = true ]; then
+. "$PACK/channel.sh"
+if [ "$channel" = draft ]; then
     rm -f "$1.zsync"
     APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream "$APPDIR" "$OUT"
 else
-    APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream \
-        -u "gh-releases-zsync|yrmuq|mako|latest|mako-$ARCH.AppImage.zsync" "$APPDIR" "$OUT"
+    APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream -u "$update_info" "$APPDIR" "$OUT"
+    zsyncmake -u "${MAKO_ASSET_URL:?Exact release AppImage URL is required}" -o "$1.zsync" "$1"
     set -- "$1" "$1.zsync"
 fi
 chmod +x "$OUT"

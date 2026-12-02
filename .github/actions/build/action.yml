@@ -1,0 +1,40 @@
+name: Build and verify mako
+description: Check the Rust code, package the x86_64 AppImage and launch it in both native sessions
+runs:
+  using: composite
+  steps:
+    - name: Read the Rust toolchain pin
+      id: rust
+      shell: bash
+      run: echo "version=$(cat packaging/ci/rust-version)" >> "$GITHUB_OUTPUT"
+    - name: Install Rust and build dependencies
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ steps.rust.outputs.version }}
+      run: |
+        rustup toolchain install "$TOOLCHAIN" --profile minimal --component rustfmt,clippy
+        echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libfontconfig1-dev file zsync
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      if: env.MAKO_SKIP_CACHE != 'true'
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+          packaging/appimage/build/cache
+        key: mako-appimage-ubuntu24.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'packaging/appimage/build.sh') }}
+    - name: Check and build the AppImage
+      shell: bash
+      run: |
+        sh packaging/check.sh
+        sh packaging/appimage/build.sh
+        sh packaging/appimage/check.sh
+    - name: Verify native Linux startup
+      shell: bash
+      run: |
+        sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils sway grim webp dbus-x11
+        xvfb-run -a -s '-screen 0 960x540x24 +extension COMPOSITE' dbus-run-session -- \
+          bash packaging/appimage/smoke.sh dist/mako-x86_64.AppImage x11
+        dbus-run-session -- bash packaging/appimage/smoke.sh dist/mako-x86_64.AppImage wayland

@@ -2,20 +2,22 @@
 set -eu
 export APPIMAGE_EXTRACT_AND_RUN=1
 ARCH=$(uname -m)
+. packaging/appimage/channel.sh
+image=mako-$ARCH.AppImage
 for lib in packaging/appimage/build/AppDir/usr/lib/libfontconfig.so*; do
     if [ -e "$lib" ]; then
-        echo "Fontconfig must come from the host: $lib" >&2
+        echo "MAKO-CI-0004: Fontconfig must come from the host: $lib" >&2
         exit 1
     fi
 done
-dist/mako-$ARCH.AppImage --help
-(cd dist && sha256sum -c mako-$ARCH.AppImage.sha256)
-if [ "${MAKO_DEV_DRAFT:-false}" = true ]; then
-    test ! -e "dist/mako-$ARCH.AppImage.zsync"
-    update_info=$(env -u APPIMAGE_EXTRACT_AND_RUN dist/mako-$ARCH.AppImage --appimage-updateinformation || true)
-    test -z "$update_info"
-    exit 0
+"dist/$image" --help
+(cd dist && sha256sum -c "$image.sha256")
+if [ "$channel" = draft ]; then
+    actual=$(env -u APPIMAGE_EXTRACT_AND_RUN "dist/$image" --appimage-updateinformation || true)
+    test ! -e "dist/$image.zsync"
+    test -z "$actual"
+else
+    actual=$(env -u APPIMAGE_EXTRACT_AND_RUN "dist/$image" --appimage-updateinformation)
+    test "$actual" = "$update_info"
+    python3 packaging/ci/appimage_channel.py verify "dist/$image" "dist/$image.zsync" "${MAKO_ASSET_URL:?}"
 fi
-test -s "dist/mako-$ARCH.AppImage.zsync"
-env -u APPIMAGE_EXTRACT_AND_RUN dist/mako-$ARCH.AppImage --appimage-updateinformation | \
-    grep -Fx "gh-releases-zsync|yrmuq|mako|latest|mako-$ARCH.AppImage.zsync"

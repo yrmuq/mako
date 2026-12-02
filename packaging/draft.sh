@@ -3,7 +3,7 @@
 # Drafts are omitted by the get-release-by-tag endpoint, so this lists releases.
 set -eu
 repo="${GITHUB_REPOSITORY:?}"
-commit="${GITHUB_SHA:?}"
+commit="${MAKO_DRAFT_SHA:-${GITHUB_SHA:?}}"
 current=$(gh api "repos/$repo/git/ref/heads/dev" --jq .object.sha)
 if [ "$current" != "$commit" ]; then
     echo "Skipping a superseded development build"

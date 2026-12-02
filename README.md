@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/icon.svg" alt="mako logo" width="80">
+  <img src="assets/logo.webp" alt="mako logo" width="80">
   <h1>mako</h1>
 
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-blue.svg" alt="License: GPL-3.0-only"></a>
@@ -97,15 +97,20 @@ Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$X
 | `AppImage` | ✅ | ❌ |
 | `Flatpak` | ❌ | ❌ |
 
-`Flatpak` is not built. `arm64` packages are not built.
+| Format | Native Wayland | Native X11 |
+| --- | :---: | :---: |
+| `AppImage` | Unverified | Unverified |
+| `Flatpak` | ❌ | ❌ |
 
-Stable releases use `X.Y.0`. Versions with a non-zero final component, such as `X.Y.1`, are automatic dependency-update prereleases. No stable release has been published yet. The development `AppImage` is the unpublished draft named `dev` on [all releases](https://github.com/yrmuq/mako/releases). The [latest stable release](https://github.com/yrmuq/mako/releases/latest) is that future tag.
+### Release Scheme
+
+Stable releases use `X.Y.0`. The dependency pipeline uses `X.Y.Z` with `Z > 0` for prereleases built from the Friday 20:00 Moscow snapshot of `deps` when it has received changes. For downloads, see the [latest stable release](https://github.com/yrmuq/mako/releases/latest) and [all releases](https://github.com/yrmuq/mako/releases). The development `AppImage` is available in the unpublished `dev` draft.
 
 ### AppImage
 
-Requires `x86_64` Linux with glibc 2.39 or newer and KDE Plasma. A Wayland session needs `zwlr_layer_shell_v1`, which KWin 6.7 provides. An X11 session is used only when the session itself is X11.
+Requires `x86_64` Linux with glibc 2.39 or newer and KDE Plasma. A native Wayland session needs `zwlr_layer_shell_v1`, which KWin 6.7 provides.
 
-The development draft has no update metadata and no `.zsync` file. It is not installed through [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). A stable `AppImage`, once published, embeds a GitHub Releases update source and ships a `.zsync` for delta updates. Only that stable file should be imported into Gear Lever.
+Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). Its embedded update metadata points to a `.zsync` control file. Stable installations follow stable releases. Prerelease installations follow the highest published version and move to the stable channel when a higher stable release arrives. The development draft has no update channel.
 
 ### Flatpak
 
