@@ -15,7 +15,7 @@
 `mako` is a desktop pet for KDE Plasma. Bear girl walks along the bottom edge of the screen in a three-quarter view. It is a native Wayland client on a Wayland session and a native X11 client on an X11 session, without using XWayland as a fallback. Each frame is drawn from separate parts on one skeleton, not from a sprite sheet.
 
 <p align="center">
-  <img src="assets/readme-poster.webp" alt="Lion girl, Bear girl and Turtle boy on a desktop ledge" width="620">
+  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
 </p>
 
 ---
@@ -25,6 +25,10 @@
 - Bear girl, Lion girl and Turtle boy, with separately animated body parts and point-based mouse grabs.
 - Multiple live chibis, ZIP character packs and a quick list in the KDE tray.
 - English and Russian settings with native Wayland and X11 support.
+
+<p align="center">
+  <img src="assets/readme-poster.webp" alt="Lion girl, Bear girl and Turtle boy on a desktop ledge" width="620">
+</p>
 
 ---
 
@@ -99,7 +103,7 @@ Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$X
 
 | Format | Native Wayland | Native X11 |
 | --- | :---: | :---: |
-| `AppImage` | Unverified | Unverified |
+| `AppImage` | ✅ | ✅ |
 | `Flatpak` | ❌ | ❌ |
 
 ### Release Scheme

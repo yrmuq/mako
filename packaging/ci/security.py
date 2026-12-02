@@ -145,6 +145,18 @@ def offered_locks():
         yield pr["number"], {(p["name"], p["version"]) for p in data["package"]}
 
 
+def covers_fix(packages, name, installed, fixed):
+    if (name, installed) in packages:
+        return False
+    minimum = tuple(map(int, fixed.split(".")))
+    for package, version in packages:
+        if package == name and VERSION.fullmatch(version):
+            candidate = tuple(map(int, version.split(".")))
+            if candidate[0] == minimum[0] and candidate >= minimum:
+                return True
+    return False
+
+
 def resolve_one(manifest, lock, name, installed, fixed):
     old_manifest, old_lock = manifest.read_bytes(), lock.read_bytes()
     command = ["cargo", "update", "-p", f"{name}@{installed}", "--precise", fixed]
@@ -178,7 +190,7 @@ def propose(folder, sha, advisories):
     for (name, installed), issues in by_package.items():
         fixed = max(issues.values(), key=lambda value: tuple(map(int, value.split("."))))
         offer = next((pr for pr, packages in existing
-                      if (name, installed) not in packages and (name, fixed) in packages), None)
+                      if covers_fix(packages, name, installed, fixed)), None)
         if offer is not None:
             print(f"{name} {fixed}: already proposed in dependency PR #{offer}")
             continue

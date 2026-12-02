@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from appimage_channel import IMAGE, choose
 from release import cutoff, next_prerelease
-from security import fixed_version
+from security import covers_fix, fixed_version
 from version import write_version
 
 
@@ -52,3 +52,9 @@ class ReleaseTests(unittest.TestCase):
         finding = {"PkgName": "example", "InstalledVersion": "1.1.0", "FixedVersion": "1.2.0, >=1.3.0"}
         self.assertEqual(fixed_version("cargo", finding), "1.3.0")
         self.assertIsNone(fixed_version("deb", finding))
+
+    def test_existing_dependency_update_must_cover_the_fix(self):
+        fixed = {("zip", "9.8.0")}
+        self.assertTrue(covers_fix(fixed, "zip", "2.6.1", "9.0.5"))
+        self.assertFalse(covers_fix(fixed | {("zip", "2.6.1")}, "zip", "2.6.1", "9.0.5"))
+        self.assertFalse(covers_fix({("zip", "9.0.0")}, "zip", "2.6.1", "9.0.5"))
