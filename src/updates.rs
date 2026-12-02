@@ -84,22 +84,25 @@ pub fn open_link(url: &str) -> Result<(), zbus::Error> {
     if !allowed_link(url) {
         return Ok(());
     }
-    static CONNECTION: std::sync::OnceLock<zbus::blocking::Connection> = std::sync::OnceLock::new();
-    let connection = if let Some(connection) = CONNECTION.get() {
-        connection
-    } else {
-        let new = zbus::blocking::Connection::session()?;
-        CONNECTION.get_or_init(|| new)
-    };
-    let portal = zbus::blocking::Proxy::new(
-        connection,
-        "org.freedesktop.portal.Desktop",
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.OpenURI",
-    )?;
-    let options = std::collections::HashMap::<&str, zbus::zvariant::Value<'_>>::new();
-    let _: zbus::zvariant::OwnedObjectPath = portal.call("OpenURI", &("", url, options))?;
-    Ok(())
+    static CONNECTION: std::sync::OnceLock<zbus::Connection> = std::sync::OnceLock::new();
+    zbus::block_on(async {
+        let connection = if let Some(connection) = CONNECTION.get() {
+            connection
+        } else {
+            let new = zbus::Connection::session().await?;
+            CONNECTION.get_or_init(|| new)
+        };
+        let portal = zbus::Proxy::new(
+            connection,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.OpenURI",
+        )
+        .await?;
+        let options = std::collections::HashMap::<&str, zbus::Variant<'_>>::new();
+        let _: zbus::OwnedObjectPath = portal.call("OpenURI", &("", url, options)).await?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]

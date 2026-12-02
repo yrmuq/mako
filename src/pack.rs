@@ -755,13 +755,15 @@ fn from_reader<R: Read + Seek>(id: &str, reader: R) -> Result<Pack, Fault> {
     assemble(id, &heart, &body, &anima, images)
 }
 
+fn archive_read_error(error: impl std::fmt::Display) -> Fault {
+    Fault::new(
+        "MAKO-PACK-0001",
+        format!("The chibi archive could not be read: {error}"),
+    )
+}
+
 fn read_zip<R: Read + Seek>(reader: R) -> Result<Raw, Fault> {
-    let mut archive = ZipArchive::new(reader).map_err(|error| {
-        Fault::new(
-            "MAKO-PACK-0001",
-            format!("The chibi archive could not be read: {error}"),
-        )
-    })?;
+    let mut archive = ZipArchive::new(reader).map_err(archive_read_error)?;
     let mut raw = Raw {
         heart: None,
         body: None,
@@ -770,13 +772,8 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Raw, Fault> {
     };
     let mut total = 0_u64;
     for index in 0..archive.len() {
-        let mut file = archive.by_index(index).map_err(|error| {
-            Fault::new(
-                "MAKO-PACK-0001",
-                format!("The chibi archive could not be read: {error}"),
-            )
-        })?;
-        let name = file.name().replace('\\', "/");
+        let mut file = archive.by_index(index).map_err(archive_read_error)?;
+        let name = file.name().map_err(archive_read_error)?.replace('\\', "/");
         if name.ends_with('/') || name.split('/').any(|part| part == "..") {
             continue;
         }
@@ -784,12 +781,7 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Raw, Fault> {
         file.by_ref()
             .take(MAX_FILE + 1)
             .read_to_end(&mut buf)
-            .map_err(|error| {
-                Fault::new(
-                    "MAKO-PACK-0001",
-                    format!("The chibi archive could not be read: {error}"),
-                )
-            })?;
+            .map_err(archive_read_error)?;
         if buf.len() as u64 > MAX_FILE {
             return Err(Fault::new(
                 "MAKO-PACK-0001",
@@ -1176,7 +1168,10 @@ fn decode(bytes: &[u8]) -> Result<Pixmap, Fault> {
     let mut reader = decoder
         .read_info()
         .map_err(|_| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
-    let mut buf = vec![0; reader.output_buffer_size()];
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| Fault::new("MAKO-PACK-0003", "A chibi picture is too large to decode"))?;
+    let mut buf = vec![0; size];
     let info = reader
         .next_frame(&mut buf)
         .map_err(|_| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
