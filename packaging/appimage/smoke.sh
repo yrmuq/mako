@@ -4,7 +4,22 @@ set -euo pipefail
 image="$(realpath "${1:?AppImage}")"
 mode="${2:?platform}"
 scratch="$(mktemp -d)"
-trap 'jobs -pr | xargs -r kill 2>/dev/null || true; rm -rf "$scratch"' EXIT
+
+cleanup() {
+    local pid
+    for pid in "${app:-}" "${compositor:-}"; do
+        [[ -n "$pid" ]] || continue
+        kill -TERM -- "-$pid" 2>/dev/null || true
+        for _ in {1..20}; do
+            kill -0 -- "-$pid" 2>/dev/null || break
+            sleep .05
+        done
+        kill -KILL -- "-$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
 export XDG_RUNTIME_DIR="$scratch/runtime" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data"
 export XDG_STATE_HOME="$scratch/state"
 export APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1
@@ -14,7 +29,7 @@ case "$mode" in
     x11)
         unset WAYLAND_DISPLAY
         export XDG_SESSION_TYPE=x11
-        "$image" > "$scratch/app.log" 2>&1 &
+        setsid "$image" > "$scratch/app.log" 2>&1 &
         app=$!
         for _ in {1..100}; do
             kill -0 "$app" 2>/dev/null || break
@@ -41,7 +56,7 @@ xwayland disable
 output HEADLESS-1 mode 960x540
 output HEADLESS-1 bg #333345 solid_color
 CONF
-        sway -c "$scratch/sway.conf" > "$scratch/sway.log" 2>&1 &
+        setsid sway -c "$scratch/sway.conf" > "$scratch/sway.log" 2>&1 &
         compositor=$!
         for _ in {1..80}; do
             for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
@@ -54,7 +69,7 @@ CONF
             sleep .25
         done
         if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-            WAYLAND_DEBUG=client "$image" > "$scratch/app.log" 2>&1 &
+            WAYLAND_DEBUG=client setsid "$image" > "$scratch/app.log" 2>&1 &
             app=$!
             for _ in {1..100}; do
                 kill -0 "$app" 2>/dev/null || break
