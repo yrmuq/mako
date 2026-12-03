@@ -39,11 +39,6 @@ if not re.fullmatch(r"continuous|v?\d+\.\d+\.\d+", tool):
 url = f"https://github.com/AppImage/appimagetool/releases/download/{tool}/appimagetool-x86_64.AppImage"
 replace("packaging/appimage/build.sh", "TOOL_URL", url)
 replace("packaging/appimage/build.sh", "TOOL_SHA", digest)
-version, digest = asset("aquasecurity/trivy", lambda name: name.endswith("_Linux-64bit.tar.gz"))
-if not re.fullmatch(r"v\d+\.\d+\.\d+", version):
-    raise SystemExit("MAKO-CI-0030: Invalid Trivy release version")
-replace("packaging/ci/trivy.sh", "TRIVY_VERSION", version[1:])
-replace("packaging/ci/trivy.sh", "TRIVY_SHA", digest)
 with urllib.request.urlopen("https://static.rust-lang.org/dist/channel-rust-stable.toml", timeout=30) as reply:
     manifest = reply.read().decode()
 rust = re.search(r'(?m)^\[pkg\.rust\]\s+version = "(\d+\.\d+\.\d+) ', manifest)

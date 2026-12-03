@@ -1,7 +1,7 @@
 name: Trivy
 on:
-  schedule:
-    - cron: "0 9 * * 5"
+  pull_request:
+    branches: [main, dev, deps]
   workflow_dispatch:
     inputs:
       source:
@@ -15,10 +15,16 @@ on:
     inputs:
       source:
         type: string
-        required: true
       release:
         type: boolean
         default: false
+      triage:
+        type: boolean
+        default: false
+    outputs:
+      source:
+        description: Exact scanned commit
+        value: ${{ jobs.scan.outputs.source }}
 
 permissions:
   contents: read
@@ -27,6 +33,8 @@ jobs:
   scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      source: ${{ steps.target.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -37,12 +45,13 @@ jobs:
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUESTED: ${{ inputs.source }}
+          REQUESTED: ${{ github.event_name == 'pull_request' && github.sha || inputs.source }}
           RELEASE_GATE: ${{ inputs.release }}
         run: |
           set -euo pipefail
           if [[ "$RELEASE_GATE" == true ]]; then
-            [[ -n "$REQUESTED" && "$REQUESTED" == "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" ]]
+            [[ "$GITHUB_REF" == refs/heads/dev && "$REQUESTED" == "$GITHUB_SHA" &&
+               "$REQUESTED" == "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" ]]
           fi
           if [[ -z "$REQUESTED" ]]; then
             REQUESTED="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/deps" --jq .object.sha)"
@@ -54,23 +63,70 @@ jobs:
           ref: ${{ steps.target.outputs.sha }}
           path: target
           persist-credentials: false
-      - name: Scan the repository with a fresh vulnerability database
+      - name: Prepare the scan inventory
         env:
           SOURCE_SHA: ${{ steps.target.outputs.sha }}
           RELEASE_GATE: ${{ inputs.release }}
         run: |
-          bash automation/packaging/ci/trivy.sh target scan-report "$SOURCE_SHA"
+          bash automation/packaging/ci/cargo-inventory.sh target scan-report "$SOURCE_SHA"
+          touch scan-report/no-waivers
           if [[ "$RELEASE_GATE" == true ]]; then
             echo release > scan-report/purpose
           else
             echo audit > scan-report/purpose
           fi
+      - name: Scan with a fresh database and preserve all findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNOREFILE: ${{ github.workspace }}/scan-report/no-waivers
+        with:
+          scan-type: fs
+          scan-ref: target
+          scanners: vuln
+          list-all-pkgs: true
+          format: json
+          output: scan-report/repository.json
+          timeout: 10m
+          cache: false
+      - name: Validate the temporary waivers
+        if: inputs.release || inputs.triage
+        id: waivers
+        run: |
+          file=target/.trivyignore.yaml
+          if [[ -e "$file" || -L "$file" ]]; then
+            if ! /usr/bin/python3 -c 'import yaml'; then
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends python3-yaml
+            fi
+            /usr/bin/python3 automation/packaging/ci/waivers.py "$file" scan-report
+            if [[ -f scan-report/waivers.yaml ]]; then
+              echo 'present=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - name: Evaluate waivers with Trivy
+        if: steps.waivers.outputs.present == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNOREFILE: ${{ github.workspace }}/scan-report/waivers.yaml
+          TRIVY_SKIP_DB_UPDATE: 'true'
+        with:
+          scan-type: fs
+          scan-ref: target
+          scanners: vuln
+          list-all-pkgs: true
+          format: json
+          output: scan-report/filtered.json
+          timeout: 5m
+          skip-setup-trivy: true
+          cache: false
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && !cancelled()
         with:
           name: trivy-report
           path: scan-report
           if-no-files-found: error
-      - name: Report all findings
+      - name: Report all findings and evaluate release blockers
+        if: always() && !cancelled()
         env:
           SOURCE_SHA: ${{ steps.target.outputs.sha }}
           RELEASE_GATE: ${{ inputs.release }}

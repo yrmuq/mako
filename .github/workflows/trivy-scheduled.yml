@@ -1,8 +1,7 @@
-name: Triage Trivy findings
+name: Scheduled Trivy
 on:
-  workflow_run:
-    workflows: [Trivy]
-    types: [completed]
+  schedule:
+    - cron: "0 9 * * 5"
 
 permissions:
   contents: read
@@ -12,50 +11,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  scan:
+    uses: ./.github/workflows/trivy.yml
+    with:
+      triage: true
   resolve:
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'schedule' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.path == '.github/workflows/trivy.yml' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+    needs: scan
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      actions: read
     outputs:
       source: ${{ steps.resolve.outputs.source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify the report and resolve released fixes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: trivy-report
+          path: ${{ runner.temp }}/scan-report
+      - name: Resolve released fixes and remove obsolete waivers
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ github.event.workflow_run.id }}
+          SCANNED: ${{ needs.scan.outputs.source }}
         run: |
           set -euo pipefail
-          gh run download "$RUN" --name trivy-report --dir "$RUNNER_TEMP/scan-report"
           git fetch origin refs/heads/deps
           source="$(git rev-parse FETCH_HEAD)"
-          [[ "$(cat "$RUNNER_TEMP/scan-report/source")" == "$source" ]] || exit 0
+          report="$RUNNER_TEMP/scan-report"
+          [[ "$SCANNED" == "$source" && "$(cat "$report/source")" == "$source" ]] || exit 0
           rustup toolchain install "$(cat packaging/ci/rust-version)" --profile minimal
           export RUSTUP_TOOLCHAIN="$(cat packaging/ci/rust-version)"
           work="$RUNNER_TEMP/crates"
           mkdir "$work"
           git show "$source:Cargo.toml" > "$work/Cargo.toml"
           git show "$source:Cargo.lock" > "$work/Cargo.lock"
+          if [[ -f "$report/waivers.json" ]]; then
+            git show "$source:.trivyignore.yaml" > "$work/.trivyignore.yaml"
+            cmp "$work/.trivyignore.yaml" "$report/waivers.yaml"
+            if ! /usr/bin/python3 -c 'import yaml'; then
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends python3-yaml
+            fi
+          fi
           mkdir "$work/src"
           touch "$work/src/main.rs"
           git -C "$work" init -q
-          git -C "$work" add Cargo.toml Cargo.lock
+          git -C "$work" add -A
           cd "$work"
           python3 "$GITHUB_WORKSPACE/packaging/ci/security.py" propose \
-            "$RUNNER_TEMP/scan-report" "$source" "$RUNNER_TEMP/advisories.json"
-          git diff --binary -- Cargo.lock Cargo.toml > "$RUNNER_TEMP/security.patch"
-          if [[ -s "$RUNNER_TEMP/security.patch" ]]; then
+            "$report" "$source" "$RUNNER_TEMP/advisories.json"
+          git diff --binary -- Cargo.lock Cargo.toml > "$RUNNER_TEMP/security-fixes.patch"
+          if [[ -f .trivyignore.yaml ]]; then
+            /usr/bin/python3 "$GITHUB_WORKSPACE/packaging/ci/security.py" clean-waivers \
+              "$report" "$source" .trivyignore.yaml
+          fi
+          git diff --binary -- .trivyignore.yaml > "$RUNNER_TEMP/waiver-cleanup.patch"
+          if [[ -s "$RUNNER_TEMP/security-fixes.patch" || -s "$RUNNER_TEMP/waiver-cleanup.patch" ]]; then
             echo "source=$source" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -63,7 +77,8 @@ jobs:
         with:
           name: security-update
           path: |
-            ${{ runner.temp }}/security.patch
+            ${{ runner.temp }}/security-fixes.patch
+            ${{ runner.temp }}/waiver-cleanup.patch
             ${{ runner.temp }}/advisories.json
           if-no-files-found: error
   propose:
@@ -77,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -86,4 +101,11 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ needs.resolve.outputs.source }}
-        run: python3 packaging/ci/propose.py security-fixes "$RUNNER_TEMP/security.patch" "$SOURCE"
+        run: |
+          set -euo pipefail
+          for kind in security-fixes waiver-cleanup; do
+            patch="$RUNNER_TEMP/$kind.patch"
+            if [[ -s "$patch" ]]; then
+              python3 packaging/ci/propose.py "$kind" "$patch" "$SOURCE"
+            fi
+          done

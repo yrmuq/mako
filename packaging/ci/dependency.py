@@ -12,8 +12,8 @@ from security import confirm
 
 UPDATERS = {
     "automation/mako-security-fixes": {"Cargo.lock", "Cargo.toml"},
-    "automation/mako-tool-pins": {"packaging/ci/trivy.sh", "packaging/ci/rust-version",
-                                  "packaging/appimage/build.sh"},
+    "automation/mako-tool-pins": {"packaging/ci/rust-version", "packaging/appimage/build.sh"},
+    "automation/mako-waiver-cleanup": {".trivyignore.yaml"},
 }
 
 
