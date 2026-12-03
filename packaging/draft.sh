@@ -3,7 +3,7 @@
 # Drafts are omitted by the get-release-by-tag endpoint, so this lists releases.
 set -eu
 repo="${GITHUB_REPOSITORY:?}"
-commit="${GITHUB_SHA:?}"
+commit="${MAKO_DRAFT_SHA:-${GITHUB_SHA:?}}"
 current=$(gh api "repos/$repo/git/ref/heads/dev" --jq .object.sha)
 if [ "$current" != "$commit" ]; then
     echo "Skipping a superseded development build"
@@ -30,5 +30,11 @@ gh release upload dev dist/mako-x86_64.AppImage dist/mako-x86_64.AppImage.sha256
 extra=$(gh api "repos/$repo/releases/$id/assets" --jq '.[] | select(.name != "mako-x86_64.AppImage" and .name != "mako-x86_64.AppImage.sha256") | .id')
 for asset in $extra; do
     gh api -X DELETE "repos/$repo/releases/assets/$asset"
+done
+test "$(gh api "repos/$repo/releases/$id" --jq .target_commitish)" = "$commit"
+for name in mako-x86_64.AppImage mako-x86_64.AppImage.sha256; do
+    expected=$(sha256sum "dist/$name" | cut -d ' ' -f1)
+    actual=$(gh api "repos/$repo/releases/$id/assets" --jq ".[] | select(.name == \"$name\" and .state == \"uploaded\") | .digest")
+    test "$actual" = "sha256:$expected"
 done
 gh api "repos/$repo/releases/$id" --jq .html_url

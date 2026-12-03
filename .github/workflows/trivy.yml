@@ -1,0 +1,77 @@
+name: Trivy
+on:
+  schedule:
+    - cron: "0 9 * * 5"
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact dev SHA for a release check. Leave blank for deps.
+        type: string
+      release:
+        description: Block on fixable HIGH and CRITICAL findings
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      release:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: automation
+          persist-credentials: false
+      - name: Resolve the exact target
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.source }}
+          RELEASE_GATE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_GATE" == true ]]; then
+            [[ -n "$REQUESTED" && "$REQUESTED" == "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" ]]
+          fi
+          if [[ -z "$REQUESTED" ]]; then
+            REQUESTED="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/deps" --jq .object.sha)"
+          fi
+          [[ "$REQUESTED" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$REQUESTED" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          path: target
+          persist-credentials: false
+      - name: Scan the repository with a fresh vulnerability database
+        env:
+          SOURCE_SHA: ${{ steps.target.outputs.sha }}
+          RELEASE_GATE: ${{ inputs.release }}
+        run: |
+          bash automation/packaging/ci/trivy.sh target scan-report "$SOURCE_SHA"
+          if [[ "$RELEASE_GATE" == true ]]; then
+            echo release > scan-report/purpose
+          else
+            echo audit > scan-report/purpose
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: trivy-report
+          path: scan-report
+          if-no-files-found: error
+      - name: Report all findings
+        env:
+          SOURCE_SHA: ${{ steps.target.outputs.sha }}
+          RELEASE_GATE: ${{ inputs.release }}
+        run: python3 automation/packaging/ci/security.py report scan-report "$SOURCE_SHA" "$RELEASE_GATE"

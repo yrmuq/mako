@@ -3,7 +3,7 @@
 - `src/sim.rs` — pet activity, floor and screen edges. No display code.
 - `src/pack.rs` — built-in packs, ZIP import and removal, and the archive format (`heart`, `body`, `anima`, `creature`, `pocket`). Bear girl supplies the fallback skeleton and animations.
 - `src/draw.rs` — draws the skeleton, builds face thumbnails and picks body parts using their rendered transforms.
-- `src/props.rs` — ceiling exit artwork, the talking mouth and snow object artwork.
+- `src/props.rs` — ceiling exit artwork and snow object artwork.
 - `src/season.rs` — local and preview dates, seasons, autumn rain scheduling and precipitation drawing.
 - `src/sky.rs` and `src/event_art.rs` — falling stars, rainbows, space rifts and lightning effects.
 - `src/weather.rs` — Open-Meteo city search and hourly precipitation updates.
@@ -28,5 +28,6 @@
 - `src/host_wayland.rs` — one anchored KWin layer, input limited to interactive chibis and props, shared-memory buffer.
 - `src/host_x11.rs` — one override-redirect ARGB window per chibi on X11.
 - `src/x11_input.rs` — EWMH/RandR fullscreen detection and X Shape input regions.
-- `packaging/appimage/` — `x86_64` AppImage build and draft checks.
+- `packaging/appimage/` — `x86_64` AppImage packaging, update metadata and native session checks.
 - `packaging/draft.sh` — updates the untagged-version `dev` draft after a dev build.
+- `packaging/ci/` and `.github/workflows/` — release versions and channels, the dependency queue, and Trivy reporting.

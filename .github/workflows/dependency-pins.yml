@@ -1,0 +1,71 @@
+name: Update CI tool pins
+on:
+  schedule:
+    - cron: "0 9 * * 5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mako-pin-proposals
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      source: ${{ steps.pins.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Resolve verified tool versions against deps
+        id: pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/deps
+          source="$(git rev-parse FETCH_HEAD)"
+          work="$RUNNER_TEMP/tools"
+          mkdir -p "$work/packaging/ci" "$work/packaging/appimage"
+          for file in packaging/ci/trivy.sh packaging/ci/rust-version packaging/appimage/build.sh; do
+            git show "$source:$file" > "$work/$file"
+          done
+          cd "$work"
+          git init -q
+          git add packaging
+          python3 "$GITHUB_WORKSPACE/packaging/ci/pins.py"
+          git diff --binary -- packaging > "$RUNNER_TEMP/updates.patch"
+          if [[ -s "$RUNNER_TEMP/updates.patch" ]]; then
+            echo "source=$source" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.pins.outputs.source != ''
+        with:
+          name: pins-update
+          path: ${{ runner.temp }}/updates.patch
+          if-no-files-found: error
+  propose:
+    needs: resolve
+    if: needs.resolve.outputs.source != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pins-update
+          path: ${{ runner.temp }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.resolve.outputs.source }}
+        run: python3 packaging/ci/propose.py tool-pins "$RUNNER_TEMP/updates.patch" "$SOURCE"
