@@ -9,10 +9,6 @@ on:
         description: Include an x86_64 Flatpak test bundle (unsupported)
         type: boolean
         default: false
-      release_scan:
-        description: Run only the fresh Trivy gate for this exact dev SHA
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       source:
@@ -29,10 +25,9 @@ jobs:
     uses: ./.github/workflows/trivy.yml
     with:
       source: ${{ github.sha }}
-      release: ${{ inputs.release_scan || false }}
 
   appimage:
-    if: (github.ref == 'refs/heads/dev' || inputs.source != '') && !inputs.release_scan
+    if: github.ref == 'refs/heads/dev' || inputs.source != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:

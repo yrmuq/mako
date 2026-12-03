@@ -23,15 +23,20 @@ def propose(kind, patch, source):
     if pending:
         dispatch(pull(pending[0]["number"]))
         return
-    git("worktree", "add", "--detach", os.environ["RUNNER_TEMP"] + "/proposal", source)
-    os.chdir(os.environ["RUNNER_TEMP"] + "/proposal")
+    work = Path(os.environ["RUNNER_TEMP"]) / f"proposal-{kind}"
+    git("worktree", "add", "--detach", str(work), source)
+    os.chdir(work)
     git("apply", "--index", patch)
     names = set(git("diff", "--cached", "--name-only").splitlines())
     if not names or not names <= UPDATERS[branch]:
         raise SystemExit("MAKO-CI-0024: Generated patch changes files outside the updater scope")
     # Use the caller's short-lived GitHub token only for the push.
     gh("auth", "setup-git")
-    title = "Fix released Rust advisories" if kind == "security-fixes" else "Update pinned CI tools"
+    title = {
+        "security-fixes": "Fix released Rust advisories",
+        "tool-pins": "Update pinned CI tools",
+        "waiver-cleanup": "Remove obsolete Trivy waivers",
+    }[kind]
     args = ["git", "-c", "user.name=github-actions[bot]", "-c",
             "user.email=41898282+github-actions[bot]@users.noreply.github.com"]
     subprocess.run(args + ["commit", "-m", title], check=True)

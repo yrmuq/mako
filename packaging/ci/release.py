@@ -79,29 +79,23 @@ def version_commit(source, version):
 
 def check_gate(source):
     recent = datetime.now(timezone.utc) - timedelta(hours=4)
-    for workflow in ("dev.yml", "trivy.yml"):
-        query = (f"actions/workflows/{workflow}/runs?head_sha={source}"
-                 "&event=workflow_dispatch&status=success&per_page=30")
-        result = subprocess.run(["gh", "api", f"repos/{REPO}/{query}"], text=True, capture_output=True)
-        if result.returncode:
-            if "404" in result.stderr:
+    query = (f"actions/workflows/trivy.yml/runs?head_sha={source}"
+             "&event=workflow_dispatch&status=success&per_page=30")
+    for run in api(query)["workflow_runs"]:
+        if (run["head_sha"] != source or run["head_branch"] != "dev"
+                or datetime.fromisoformat(run["created_at"]) < recent):
+            continue
+        with tempfile.TemporaryDirectory() as work:
+            download = subprocess.run(["gh", "run", "download", str(run["id"]), "--name",
+                                       "trivy-report", "--repo", REPO, "--dir", work],
+                                      capture_output=True)
+            if download.returncode:
                 continue
-            raise SystemExit(result.stderr)
-        for run in json.loads(result.stdout)["workflow_runs"]:
-            if (run["head_sha"] != source or run["head_branch"] != "dev"
-                    or datetime.fromisoformat(run["created_at"]) < recent):
-                continue
-            with tempfile.TemporaryDirectory() as work:
-                download = subprocess.run(["gh", "run", "download", str(run["id"]), "--name",
-                                           "trivy-report", "--repo", REPO, "--dir", work],
-                                          capture_output=True)
-                if download.returncode:
-                    continue
-                folder = Path(work)
-                if ((folder / "source").read_text().strip() == source
-                        and (folder / "purpose").read_text().strip() == "release"):
-                    print(f"Verified the fresh dev scanner run: {run['html_url']}")
-                    return
+            folder = Path(work)
+            if ((folder / "source").read_text().strip() == source
+                    and (folder / "purpose").read_text().strip() == "release"):
+                print(f"Verified the fresh dev scanner run: {run['html_url']}")
+                return
     raise SystemExit("MAKO-CI-0014: No fresh, passing release Trivy scan for the dev merge parent")
 
 

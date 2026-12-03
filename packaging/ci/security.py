@@ -9,26 +9,75 @@ import sys
 import urllib.error
 import urllib.request
 import tomllib
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
+import waivers
+
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
-ADVISORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{1,63}")
 
 
-def findings(folder, sha):
+def scan_results(folder, sha, filename="repository.json"):
     folder = Path(folder)
     if (folder / "source").read_text().strip() != sha:
         raise SystemExit("MAKO-CI-0009: Trivy report SHA does not match the target commit")
-    data = json.loads((folder / "repository.json").read_text())
+    data = json.loads((folder / filename).read_text())
     results = data.get("Results", [])
     if data.get("SchemaVersion") != 2 or not any(
             x.get("Type") == "cargo" and x.get("Packages") for x in results):
         raise SystemExit("MAKO-CI-0010: Trivy did not inspect the Cargo dependency inventory")
+    return results
+
+
+def rows(results):
     for result in results:
-        for issue in result.get("Vulnerabilities", []):
-            yield result.get("Type", "unknown"), issue
+        for issue in result.get("Vulnerabilities") or ():
+            yield result["Target"], result.get("Type", "unknown"), issue
+
+
+def findings(folder, sha):
+    for _, platform, issue in rows(scan_results(folder, sha)):
+        yield platform, issue
+
+
+def finding_key(target, platform, issue):
+    return (target, platform, issue["VulnerabilityID"], issue["PkgName"],
+            issue["InstalledVersion"], issue.get("PkgPath", ""),
+            issue.get("PkgIdentifier", {}).get("PURL", ""))
+
+
+def suppressed(folder, sha, raw):
+    snapshot = Path(folder) / "waivers.json"
+    if not snapshot.is_file():
+        return {}
+    entries = json.loads(snapshot.read_text())
+    filtered = scan_results(folder, sha, "filtered.json")
+    remaining = {finding_key(*item) for item in rows(filtered)}
+    inventory = {finding_key(*item) for item in rows(raw)}
+    raw_targets = {(r["Target"], r.get("Type"), len(r.get("Packages") or ())) for r in raw}
+    gated_targets = {(r["Target"], r.get("Type"), len(r.get("Packages") or ())) for r in filtered}
+    if raw_targets != gated_targets or not remaining <= inventory:
+        raise SystemExit("MAKO-CI-0037: The native waiver scan does not match the full scan")
+    waived = {}
+    for key in inventory - remaining:
+        target, _, advisory, _, _, path, purl = key
+        matching = [entry for entry in entries if entry["id"] == advisory
+                    and date.fromisoformat(entry["expired_at"]) > waivers.scan_day()
+                    and (not entry.get("paths") or {target, path}.intersection(entry["paths"]))
+                    and (not entry.get("purls") or any(purl == scope or purl.startswith(scope + "@")
+                                                       for scope in entry["purls"]))]
+        if not matching:
+            raise SystemExit(f"MAKO-CI-0038: Trivy suppressed {advisory} without a matching waiver")
+        waived[key] = matching
+    return waived
+
+
+def summary_row(values):
+    safe = [str(x).replace("\n", " ").replace("|", "&#124;")
+            .replace("<", "&lt;").replace(">", "&gt;") for x in values]
+    return "| " + " | ".join(safe) + " |\n"
 
 
 @lru_cache(maxsize=None)
@@ -61,32 +110,49 @@ def fixed_version(platform, issue):
 
 
 def report(folder, sha, release):
-    rows = list(findings(folder, sha))
-    blockers = []
+    raw = scan_results(folder, sha)
     active = {tuple(line.split("\t")) for line in
               (Path(folder) / "linux-packages.tsv").read_text().splitlines()}
     if not active:
         raise SystemExit("MAKO-CI-0033: The Linux build inventory is empty")
+    release_candidates = []
+    records = list(rows(raw))
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as out:
         out.write(f"## Trivy on `{sha}`\n\n")
-        if rows:
+        if records:
             out.write("| Severity | Advisory | Package | Platform | Installed | Fixed |\n"
                       "| --- | --- | --- | --- | --- | --- |\n")
         else:
             out.write("No vulnerability findings.\n")
-        for platform, item in rows:
+        for path, platform, item in records:
             affects_linux = platform == "cargo" and (item["PkgName"], item["InstalledVersion"]) in active
             if release and affects_linux and item["Severity"] in {"HIGH", "CRITICAL"}:
-                if fixed_version(platform, item):
-                    blockers.append(item["VulnerabilityID"])
+                release_candidates.append((path, platform, item))
             target = "Cargo / x86_64 Linux" if affects_linux else f"{platform} / lockfile"
             values = [item["Severity"], item["VulnerabilityID"], item["PkgName"], target,
                       item["InstalledVersion"], item.get("FixedVersion") or "Unfixed"]
-            safe = [str(x).replace("\n", " ").replace("|", "&#124;")
-                    .replace("<", "&lt;").replace(">", "&gt;") for x in values]
-            out.write("| " + " | ".join(safe) + " |\n")
+            out.write(summary_row(values))
+    if not release:
+        return
+    applied = suppressed(folder, sha, raw)
+    blockers = set()
+    waived_blockers = set()
+    for path, platform, item in release_candidates:
+        if fixed_version(platform, item):
+            exemptions = applied.get(finding_key(path, platform, item))
+            if exemptions:
+                waived_blockers.update((entry["id"], entry["statement"], entry["expired_at"])
+                                       for entry in exemptions)
+            else:
+                blockers.add(item["VulnerabilityID"])
+    if waived_blockers:
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as out:
+            out.write("\n### Active waivers for release blockers\n\n"
+                      "| Advisory | Reason | Expires (UTC) |\n| --- | --- | --- |\n")
+            for entry in sorted(waived_blockers):
+                out.write(summary_row(entry))
     if blockers:
-        raise SystemExit("MAKO-CI-0011: Fixable HIGH or CRITICAL findings: " + ", ".join(blockers))
+        raise SystemExit("MAKO-CI-0011: Fixable HIGH or CRITICAL findings: " + ", ".join(sorted(blockers)))
 
 
 def update_direct_requirement(path, package, fixed):
@@ -176,11 +242,15 @@ def resolve_one(manifest, lock, name, installed, fixed):
 
 def propose(folder, sha, advisories):
     manifest, lock = Path("Cargo.toml"), Path("Cargo.lock")
+    raw = scan_results(folder, sha)
+    skipped = suppressed(folder, sha, raw)
     by_package = {}
-    for platform, item in findings(folder, sha):
+    for path, platform, item in rows(raw):
+        if finding_key(path, platform, item) in skipped:
+            continue
         package, installed, advisory = (item[key] for key in
                                         ("PkgName", "InstalledVersion", "VulnerabilityID"))
-        if not ADVISORY.fullmatch(advisory) or not VERSION.fullmatch(installed):
+        if not waivers.ADVISORY.fullmatch(advisory) or not VERSION.fullmatch(installed):
             continue
         fixed = fixed_version(platform, item)
         if fixed:
@@ -202,6 +272,15 @@ def propose(folder, sha, advisories):
     Path(advisories).write_text(json.dumps(updated))
 
 
+def clean_waivers(folder, sha, path):
+    path = Path(path)
+    entries = waivers.read(path)
+    present = {issue["VulnerabilityID"] for _, issue in findings(folder, sha)}
+    retained = waivers.retain(entries, present)
+    if retained != entries:
+        waivers.write(path, retained)
+
+
 def confirm(folder, sha, records):
     expected = {(x["package"], x["advisory"]) for x in records}
     present = {(x["PkgName"], x["VulnerabilityID"]) for _, x in findings(folder, sha)}
@@ -212,7 +291,5 @@ def confirm(folder, sha, records):
 
 if __name__ == "__main__":
     command, folder, sha, option = sys.argv[1:]
-    if command == "report":
-        report(folder, sha, option == "true")
-    else:
-        propose(folder, sha, option)
+    {"report": lambda f, s, flag: report(f, s, flag == "true"),
+     "propose": propose, "clean-waivers": clean_waivers}[command](folder, sha, option)
