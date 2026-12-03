@@ -1,7 +1,9 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-only
 
-use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
+use smithay_client_toolkit::compositor::{
+    CompositorHandler, CompositorState, FrameCallbackData, Region,
+};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
@@ -13,10 +15,7 @@ use smithay_client_toolkit::shell::wlr_layer::{
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
-use smithay_client_toolkit::{
-    delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm, registry_handlers,
-};
+use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
 use wayland_client::{Connection, QueueHandle};
@@ -224,7 +223,7 @@ impl Host {
     fn present(&mut self, qh: &QueueHandle<Self>) {
         let Some((screen_w, screen_h)) = self.screen else {
             let surface = self.layer.wl_surface();
-            surface.frame(qh, surface.clone());
+            surface.frame(qh, FrameCallbackData(surface.clone()));
             self.frame_requested = true;
             self.layer.commit();
             return;
@@ -234,7 +233,7 @@ impl Host {
         let buf_h = (screen_h as i32).saturating_mul(scale as i32);
         let Some(stride) = buf_w.checked_mul(4) else {
             let surface = self.layer.wl_surface();
-            surface.frame(qh, surface.clone());
+            surface.frame(qh, FrameCallbackData(surface.clone()));
             self.frame_requested = true;
             self.layer.commit();
             return;
@@ -247,7 +246,7 @@ impl Host {
             .position(|frame| !frame.slot().has_active_buffers())
         else {
             let surface = self.layer.wl_surface();
-            surface.frame(qh, surface.clone());
+            surface.frame(qh, FrameCallbackData(surface.clone()));
             self.frame_requested = true;
             self.layer.commit();
             return;
@@ -332,7 +331,7 @@ impl Host {
         self.needs_full_damage = false;
         self.frame_requested = !next.is_empty() || self.game.wants_frames();
         if self.frame_requested {
-            surface.frame(qh, surface.clone());
+            surface.frame(qh, FrameCallbackData(surface.clone()));
         }
         self.frames[index]
             .attach_to(surface)
@@ -551,12 +550,7 @@ impl ShmHandler for Host {
     }
 }
 
-delegate_compositor!(Host);
-delegate_output!(Host);
-delegate_shm!(Host);
-delegate_seat!(Host);
-delegate_pointer!(Host);
-delegate_layer!(Host);
+delegate_dispatch2!(Host);
 delegate_registry!(Host);
 
 impl ProvidesRegistryState for Host {
