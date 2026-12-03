@@ -1,0 +1,45 @@
+name: AppImage update channel
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mako-appimage-channel
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Point the prerelease channel at the highest published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsync
+          python3 packaging/ci/appimage_channel.py publish
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: update-site
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        id: deploy
+      - name: Verify the deployed channel
+        env:
+          PAGE: ${{ steps.deploy.outputs.page_url }}
+        run: curl -fsS --retry 5 --retry-all-errors --max-time 30 --output /dev/null "${PAGE%/}/mako-x86_64.AppImage.zsync"

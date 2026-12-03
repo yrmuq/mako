@@ -1,0 +1,31 @@
+name: Route Dependabot updates
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main, deps]
+
+permissions:
+  contents: read
+
+jobs:
+  route:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Route the data-only dependency patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin refs/heads/deps
+          work="$RUNNER_TEMP/deps-data"
+          git worktree add --detach "$work" FETCH_HEAD
+          DEPS_WORKTREE="$work" python3 packaging/ci/dependency.py route

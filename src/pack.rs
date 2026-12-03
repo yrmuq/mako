@@ -560,14 +560,15 @@ fn load_builtin(id: &str) -> Result<Pack, Fault> {
         LION_ID => artwork!("lion-girl", LION_IMAGES),
         TURTLE_ID => artwork!("kazuki-yasaka", TURTLE_IMAGES),
         BOB_ID => artwork!("bob", BOB_IMAGES),
-        _ => artwork!("bear-girl", BUILTIN_IMAGES),
+        _ => BuiltinArt {
+            // Imported packs without a body still use the original bone positions.
+            body: include_str!("../assets/bear-girl/builtin-body"),
+            ..artwork!("bear-girl", BUILTIN_IMAGES)
+        },
     };
     let mut images = HashMap::new();
     for (name, bytes) in art.images {
         images.insert((*name).to_owned(), crop(decode(bytes)?)?);
-    }
-    if id == BUILTIN_ID {
-        images.insert("mouth-talk".into(), crate::props::talk_mouth());
     }
     images.insert(
         "it-1".into(),
@@ -664,6 +665,10 @@ const BUILTIN_IMAGES: &[(&str, &[u8])] = &[
         include_bytes!("../assets/bear-girl/creature/mouth-shock.png"),
     ),
     (
+        "mouth-talk",
+        include_bytes!("../assets/bear-girl/creature/mouth-talk.png"),
+    ),
+    (
         "torso",
         include_bytes!("../assets/bear-girl/creature/torso.png"),
     ),
@@ -755,13 +760,15 @@ fn from_reader<R: Read + Seek>(id: &str, reader: R) -> Result<Pack, Fault> {
     assemble(id, &heart, &body, &anima, images)
 }
 
+fn archive_read_error(error: impl std::fmt::Display) -> Fault {
+    Fault::new(
+        "MAKO-PACK-0001",
+        format!("The chibi archive could not be read: {error}"),
+    )
+}
+
 fn read_zip<R: Read + Seek>(reader: R) -> Result<Raw, Fault> {
-    let mut archive = ZipArchive::new(reader).map_err(|error| {
-        Fault::new(
-            "MAKO-PACK-0001",
-            format!("The chibi archive could not be read: {error}"),
-        )
-    })?;
+    let mut archive = ZipArchive::new(reader).map_err(archive_read_error)?;
     let mut raw = Raw {
         heart: None,
         body: None,
@@ -770,13 +777,8 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Raw, Fault> {
     };
     let mut total = 0_u64;
     for index in 0..archive.len() {
-        let mut file = archive.by_index(index).map_err(|error| {
-            Fault::new(
-                "MAKO-PACK-0001",
-                format!("The chibi archive could not be read: {error}"),
-            )
-        })?;
-        let name = file.name().replace('\\', "/");
+        let mut file = archive.by_index(index).map_err(archive_read_error)?;
+        let name = file.name().map_err(archive_read_error)?.replace('\\', "/");
         if name.ends_with('/') || name.split('/').any(|part| part == "..") {
             continue;
         }
@@ -784,12 +786,7 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Raw, Fault> {
         file.by_ref()
             .take(MAX_FILE + 1)
             .read_to_end(&mut buf)
-            .map_err(|error| {
-                Fault::new(
-                    "MAKO-PACK-0001",
-                    format!("The chibi archive could not be read: {error}"),
-                )
-            })?;
+            .map_err(archive_read_error)?;
         if buf.len() as u64 > MAX_FILE {
             return Err(Fault::new(
                 "MAKO-PACK-0001",
@@ -1176,7 +1173,10 @@ fn decode(bytes: &[u8]) -> Result<Pixmap, Fault> {
     let mut reader = decoder
         .read_info()
         .map_err(|_| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
-    let mut buf = vec![0; reader.output_buffer_size()];
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| Fault::new("MAKO-PACK-0003", "A chibi picture is too large to decode"))?;
+    let mut buf = vec![0; size];
     let info = reader
         .next_frame(&mut buf)
         .map_err(|_| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
@@ -1465,9 +1465,11 @@ mod tests {
             assert!(is_opaque(sprite, limb.pivot_x, limb.pivot_y), "{name}");
             if name.ends_with("leg") {
                 assert!(limb.z < torso.z, "{name}");
+            } else if name.ends_with("hand") {
+                let head = &pack.bones[pack.names["head"]];
+                assert!(limb.z > torso.z && limb.z < head.z, "{name}");
             }
         }
-        assert!(pack.bones[pack.names["right-hand"]].z < pack.bones[pack.names["right-leg"]].z);
     }
 
     #[test]
@@ -1485,6 +1487,26 @@ mod tests {
         }
     }
 }
+#[test]
+fn bear_girl_eye_layers_keep_both_eyes_level() {
+    let pack = Pack::builtin();
+    for name in ["eyes-open", "eyes-shock"] {
+        let image = &pack.sprite(name).unwrap().image;
+        let middle = image.width() / 2;
+        let visible_rows = |left, right| {
+            (0..image.height())
+                .filter(|&y| {
+                    (left..right)
+                        .any(|x| image.pixel(x, y).is_some_and(|pixel| pixel.alpha() >= 32))
+                })
+                .collect::<Vec<_>>()
+        };
+        let left = visible_rows(0, middle);
+        assert!(!left.is_empty());
+        assert_eq!(left, visible_rows(middle, image.width()), "{name}");
+    }
+}
+
 #[test]
 fn builtins_are_protected_and_costumes_render_the_core_poses() {
     for id in [BUILTIN_ID, LION_ID, TURTLE_ID, "../outside"] {

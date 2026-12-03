@@ -1,9 +1,9 @@
 name: Check
-
 on:
-  push:
-    branches: [dev]
   pull_request:
+    branches: [main, dev, deps]
+  push:
+    branches: [dev, deps]
 
 permissions:
   contents: read
@@ -17,19 +17,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          components: rustfmt, clippy
-      - uses: actions/cache@v6
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        id: rust
+        run: |
+          toolchain="$(cat packaging/ci/rust-version)"
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt,clippy
+          echo "version=$toolchain" >> "$GITHUB_OUTPUT"
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: mako-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            mako-check-${{ runner.os }}-${{ runner.arch }}-
-      - name: Install fontconfig headers
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+          key: mako-check-ubuntu24.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev
       - run: sh packaging/check.sh
