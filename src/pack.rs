@@ -1186,8 +1186,7 @@ fn decode(bytes: &[u8]) -> Result<Pixmap, Fault> {
             "The chibi PNG must use 8-bit RGBA pixels",
         ));
     }
-    let mut pixmap = Pixmap::new(info.width, info.height)
-        .ok_or_else(image_allocation_error)?;
+    let mut pixmap = Pixmap::new(info.width, info.height).ok_or_else(image_allocation_error)?;
     let data = &buf[..info.buffer_size()];
     let (src_chunks, _) = data.as_chunks::<4>();
     for (src, dst) in src_chunks.iter().zip(pixmap.pixels_mut()) {
@@ -1230,8 +1229,7 @@ pub(crate) fn crop(pixmap: Pixmap) -> Result<Sprite, Fault> {
         });
     }
     if ink.is_empty() {
-        let image = Pixmap::new(1, 1)
-            .ok_or_else(image_allocation_error)?;
+        let image = Pixmap::new(1, 1).ok_or_else(image_allocation_error)?;
         return Ok(Sprite {
             image: Arc::new(image),
             x: 0.0,
@@ -1241,8 +1239,7 @@ pub(crate) fn crop(pixmap: Pixmap) -> Result<Sprite, Fault> {
     }
     let piece_w = max_x - min_x + 1;
     let piece_h = max_y - min_y + 1;
-    let mut image = Pixmap::new(piece_w, piece_h)
-        .ok_or_else(image_allocation_error)?;
+    let mut image = Pixmap::new(piece_w, piece_h).ok_or_else(image_allocation_error)?;
     for y in 0..piece_h {
         for x in 0..piece_w {
             image.pixels_mut()[(y * piece_w + x) as usize] =

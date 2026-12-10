@@ -1279,12 +1279,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
     if let Some(fault) = fault {
         return Err(fault);
     }
-    result.map_err(|error| {
-        Fault::new(
-            "MAKO-UI-0008",
-            format!("The UI event loop failed: {error}"),
-        )
-    })
+    result.map_err(|error| Fault::new("MAKO-UI-0008", format!("The UI event loop failed: {error}")))
 }
 
 #[cfg(test)]

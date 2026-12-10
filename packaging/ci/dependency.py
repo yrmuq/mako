@@ -9,7 +9,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from release import REPO, SHA, api, gh, outputs
+from release import REPO, SHA, api, gh, outputs, paginated
 from security import confirm
 
 PIN_BRANCH = "automation/mako-tool-pins"
@@ -32,9 +32,7 @@ def pull(number):
 
 
 def files(number):
-    pages = json.loads(gh("api", "--paginate", "--slurp",
-                          f"repos/{REPO}/pulls/{int(number)}/files?per_page=100"))
-    return [item for page in pages for item in page]
+    return paginated(f"pulls/{int(number)}/files?per_page=100")
 
 
 def validate(pr):

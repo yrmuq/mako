@@ -26,11 +26,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-          token: ${{ secrets.MAKO_RELEASE_TOKEN }}
-          persist-credentials: true
+          persist-credentials: false
       - id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          MAKO_RELEASE_TOKEN: ${{ secrets.MAKO_RELEASE_TOKEN }}
         run: python3 packaging/ci/release.py weekly
   scan:
     needs: reserve
@@ -85,8 +85,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: main
-          token: ${{ secrets.MAKO_RELEASE_TOKEN }}
-          persist-credentials: true
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: weekly-appimage
@@ -95,6 +94,7 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          MAKO_RELEASE_TOKEN: ${{ secrets.MAKO_RELEASE_TOKEN }}
           SOURCE: ${{ needs.reserve.outputs.source }}
           BUILD: ${{ needs.reserve.outputs.build }}
           TAG: ${{ needs.reserve.outputs.tag }}

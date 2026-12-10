@@ -51,6 +51,8 @@
 | `MAKO-CI-0049` | No stable Fedora smoke image appears in the upstream catalog. |
 | `MAKO-CI-0050` | The appimagetool release tag has an unexpected format. |
 | `MAKO-CI-0051` | A release build commit has a different parent from the verified source. |
+| `MAKO-CI-0052` | The token for weekly Git tags is unavailable. |
+| `MAKO-CI-0053` | A newer stable version was already published. |
 | `MAKO-IMPORT-0001` | The selected ZIP could not be opened or read. |
 | `MAKO-IMPORT-0002` | The selected ZIP exceeds the archive size limit. |
 | `MAKO-IMPORT-0003` | The custom ZIP could not be installed. |

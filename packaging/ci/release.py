@@ -31,6 +31,20 @@ def api(path):
     return json.loads(gh("api", f"repos/{REPO}/{path}"))
 
 
+def paginated(path):
+    return [json.loads(row) for row in gh("api", "--paginate", f"repos/{REPO}/{path}",
+                                          "--jq", ".[] | @json").splitlines()]
+
+
+def push_refs(*refs, token=None):
+    env = os.environ.copy()
+    if token:
+        env["GH_TOKEN"] = token
+    subprocess.run(["git", "-c", "http.https://github.com/.extraheader=", "-c", "credential.helper=",
+                    "-c", "credential.helper=!gh auth git-credential", "push", "origin", *refs],
+                   env=env, check=True)
+
+
 def outputs(**values):
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
         for key, value in values.items():
@@ -45,10 +59,9 @@ def cutoff(created):
 
 
 def main_at(at):
-    pages = json.loads(gh("api", "--paginate", "--slurp",
-                          f"repos/{REPO}/activity?ref=refs/heads/main&direction=desc&per_page=100"))
+    events = paginated("activity?ref=refs/heads/main&direction=desc&per_page=100")
     head = api("git/ref/heads/main")["object"]["sha"]
-    return activity_tip((row for page in pages for row in page), at, head)
+    return activity_tip(events, at, head)
 
 
 def activity_tip(rows, at, head):
@@ -67,8 +80,7 @@ def tags(pattern, *args):
 
 
 def stable_releases():
-    pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100"))
-    return [release["tag_name"] for page in pages for release in page
+    return [release["tag_name"] for release in paginated("releases?per_page=100")
             if release["published_at"] and not release["draft"] and not release["prerelease"]
             and re.fullmatch(r"v\d+\.\d+\.\d+", release["tag_name"])]
 
@@ -179,7 +191,7 @@ def weekly():
         git("-c", "user.name=github-actions[bot]",
             "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com", "tag", "-a",
             reservation, "-m", json.dumps({"source": source, "version": version, "previous": previous}), build)
-        git("push", "origin", f"refs/tags/{reservation}")
+        push_refs(f"refs/tags/{reservation}", token=weekly_token())
     outputs(source=source, build=build, tag="v" + version, previous=previous, publication=publication)
 
 
@@ -205,16 +217,25 @@ def integrate_version(source, build, tag):
             "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
             "commit", "-m", f"Integrate version {tag[1:]} into main")
         build = git("rev-parse", "HEAD")
-    git("-c", "http.https://github.com/.extraheader=", "-c", "credential.helper=",
-        "-c", "credential.helper=!gh auth git-credential", "push", "origin", f"{build}:refs/heads/main")
+    push_refs(f"{build}:refs/heads/main")
 
 
-def publish_version(source, build, tag):
+def weekly_token():
+    token = os.environ.get("MAKO_RELEASE_TOKEN")
+    if not token:
+        raise SystemExit("MAKO-CI-0052: The weekly Git tag token is unavailable")
+    return token
+
+
+def publish_version(source, build, tag, *, token=None):
     if git("rev-parse", f"{build}^") != source:
         raise SystemExit("MAKO-CI-0051: The release build does not match the verified source")
+    latest = latest_stable()
+    if latest and number(latest) > number(tag):
+        raise SystemExit("MAKO-CI-0053: A newer stable release is already published")
     if not tags(tag):
         git("tag", tag, build)
-        git("push", "origin", f"refs/tags/{tag}")
+        push_refs(f"refs/tags/{tag}", token=token)
     if git("rev-parse", f"{tag}^{{commit}}") != build:
         raise SystemExit("MAKO-CI-0041: The release tag already points to a different commit")
     subprocess.run(["sh", "packaging/ci/publish.sh", tag], check=True)
@@ -233,10 +254,11 @@ def weekly_publish(source, build, tag, previous, publication):
                              git("log", "--first-parent", "--format=%s", f"{source}..{main}").splitlines()):
         print("A feature release is pending on main")
         return
-    publish_version(source, build, tag)
+    token = weekly_token()
+    publish_version(source, build, tag, token=token)
     if not tags(publication):
         git("tag", publication, build)
-        git("push", "origin", f"refs/tags/{publication}")
+        push_refs(f"refs/tags/{publication}", token=token)
     outputs(published="true")
 
 

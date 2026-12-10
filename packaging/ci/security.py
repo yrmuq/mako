@@ -191,8 +191,10 @@ def offered_locks():
     if not repo:
         return
     endpoint = f"repos/{repo}/pulls?state=open&base=main&per_page=100"
-    pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", endpoint]))
-    for pr in (pr for page in pages for pr in page):
+    records = subprocess.check_output(["gh", "api", "--paginate", endpoint, "--jq", ".[] | @json"],
+                                      text=True)
+    for line in records.splitlines():
+        pr = json.loads(line)
         head = pr["head"]
         if pr["draft"] or not head["repo"] or head["repo"]["full_name"] != repo:
             continue
