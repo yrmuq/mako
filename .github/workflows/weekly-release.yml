@@ -43,7 +43,7 @@ jobs:
     needs: [reserve, scan]
     if: needs.reserve.outputs.source != ''
     runs-on: ubuntu-26.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       MAKO_CHANNEL: stable
       MAKO_ASSET_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.reserve.outputs.tag }}/mako-x86_64.AppImage
@@ -65,16 +65,22 @@ jobs:
           test "$(cat "$RUNNER_TEMP/scan-report/source")" = "$SOURCE"
           test "$(cat "$RUNNER_TEMP/scan-report/purpose")" = release
       - uses: ./.github/actions/build
+      - uses: ./.github/actions/flatpak
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: weekly-appimage
-          path: dist/mako-x86_64.AppImage*
+          name: weekly-packages
+          path: |
+            dist/mako-x86_64.AppImage*
+            dist/mako-flatpak-repository.tar
           if-no-files-found: error
   publish:
     needs: [reserve, build]
     runs-on: ubuntu-26.04
     permissions:
       contents: write
+      pages: write
+      id-token: write
+    environment: github-pages
     concurrency:
       group: mako-distribution-upload
       queue: max
@@ -88,10 +94,27 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: weekly-appimage
+          name: weekly-packages
           path: dist
+      - name: Verify the reserved release before deployment
+        id: ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.reserve.outputs.source }}
+          BUILD: ${{ needs.reserve.outputs.build }}
+          TAG: ${{ needs.reserve.outputs.tag }}
+          PREVIOUS: ${{ needs.reserve.outputs.previous }}
+        run: |
+          git fetch origin --tags refs/heads/main:refs/remotes/origin/main
+          python3 packaging/ci/release.py weekly-prepare-publish "$SOURCE" "$BUILD" "$TAG" "$PREVIOUS"
+      - uses: ./.github/actions/publish-flatpak
+        if: steps.ready.outputs.deploy == 'true'
+        with:
+          tag: ${{ needs.reserve.outputs.tag }}
+          signing-key: ${{ secrets.MAKO_FLATPAK_GPG_KEY }}
       - name: Publish and integrate the stable patch version
         id: release
+        if: steps.ready.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           MAKO_RELEASE_TOKEN: ${{ secrets.MAKO_RELEASE_TOKEN }}

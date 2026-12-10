@@ -2,6 +2,7 @@
 """Resolve verified releases for the tools Dependabot cannot track."""
 import json
 import re
+import subprocess
 import urllib.request
 from pathlib import Path
 
@@ -72,6 +73,23 @@ def update_platforms():
         build.write_text(updated)
 
 
+def update_flatpak_runtime():
+    result = subprocess.check_output([
+        "flatpak", "remote-ls", "--user", "--runtime", "--arch=x86_64",
+        "--columns=application,branch", "flathub",
+    ], text=True)
+    runtime = [match[1] for line in result.splitlines()
+               if (match := re.fullmatch(r"org\.freedesktop\.Platform\s+(\d+\.08)", line.strip()))]
+    if not runtime:
+        raise SystemExit("MAKO-CI-0059: Flathub has no stable Freedesktop runtime for x86_64")
+    branch = max(runtime, key=lambda version: int(version.split(".")[0]))
+    manifest = Path("packaging/flatpak/io.github.yrmuq.mako.yml")
+    original = manifest.read_text()
+    updated = re.sub(r"(?m)^runtime-version: '[^']+'$", f"runtime-version: '{branch}'", original)
+    if updated != original:
+        manifest.write_text(updated)
+
+
 tool, digest = asset("AppImage/appimagetool", lambda name: name == "appimagetool-x86_64.AppImage")
 if not re.fullmatch(r"continuous|v?\d+\.\d+\.\d+", tool):
     raise SystemExit("MAKO-CI-0050: Unexpected appimagetool release tag")
@@ -86,3 +104,4 @@ if not rust:
 Path("packaging/ci/rust-version").write_text(rust[1] + "\n")
 
 update_platforms()
+update_flatpak_runtime()

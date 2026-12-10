@@ -33,9 +33,9 @@ for spec in "$@"; do
                 if xwininfo -root >/dev/null 2>&1; then break; fi
                 sleep .1
             done
-            bash /smoke.sh /mako.AppImage x11
+            bash /smoke.sh x11 /mako.AppImage
         '
-        runuser -u smoke -- dbus-run-session -- bash /smoke.sh /mako.AppImage wayland
+        runuser -u smoke -- dbus-run-session -- bash /smoke.sh wayland /mako.AppImage
     " || status=1
 done
 exit "$status"

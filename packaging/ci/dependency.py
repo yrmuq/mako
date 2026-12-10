@@ -16,12 +16,13 @@ PIN_BRANCH = "automation/mako-tool-pins"
 SECURITY_BRANCH = "automation/mako-security-fixes"
 MAJOR_BRANCH = "automation/mako-security-major"
 WAIVER_BRANCH = "automation/mako-waiver-cleanup"
-WORKFLOW = re.compile(r"\.github/(workflows/[^/]+\.yml|actions/build/action\.yml)")
+WORKFLOW = re.compile(r"\.github/(workflows/[^/]+\.yml|actions/[^/]+/action\.yml)")
 MANIFESTS = {"Cargo.lock", "Cargo.toml"}
 UPDATERS = {
     SECURITY_BRANCH: MANIFESTS,
     MAJOR_BRANCH: MANIFESTS,
-    PIN_BRANCH: {"packaging/ci/rust-version", "packaging/appimage/build.sh"},
+    PIN_BRANCH: {"packaging/ci/rust-version", "packaging/appimage/build.sh",
+                 "packaging/flatpak/io.github.yrmuq.mako.yml"},
     WAIVER_BRANCH: {".trivyignore.yaml"},
 }
 ACTION = re.compile(r"(?m)^\s*(?:-\s+)?uses:\s*(\S+?)@([\w./-]+)(?:\s*#\s*(\S+))?\s*$")

@@ -227,12 +227,22 @@ def weekly_token():
     return token
 
 
-def publish_version(source, build, tag, *, token=None):
+def verify_release_source(source, build, tag):
     if git("rev-parse", f"{build}^") != source:
         raise SystemExit("MAKO-CI-0051: The release build does not match the verified source")
     latest = latest_stable()
     if latest and number(latest) > number(tag):
         raise SystemExit("MAKO-CI-0053: A newer stable release is already published")
+    return latest
+
+
+def prepare_publish(source, build, tag):
+    latest = verify_release_source(source, build, tag)
+    outputs(ready="true", deploy=str(latest != tag).lower())
+
+
+def publish_version(source, build, tag, *, token=None):
+    verify_release_source(source, build, tag)
     if not tags(tag):
         git("tag", tag, build)
         push_refs(f"refs/tags/{tag}", token=token)
@@ -242,17 +252,28 @@ def publish_version(source, build, tag, *, token=None):
     integrate_version(source, build, tag)
 
 
-def weekly_publish(source, build, tag, previous, publication):
+def weekly_ready(source, tag, previous):
     latest = latest_stable()
     if latest not in {previous, tag}:
         print("The stable release changed after the weekly reservation")
-        return
+        return False
     main = git("rev-parse", "origin/main")
     if not is_ancestor(source, main):
         raise SystemExit("MAKO-CI-0040: The reserved source is absent from main")
     if latest != tag and any(line == "Merge branch 'dev'" for line in
                              git("log", "--first-parent", "--format=%s", f"{source}..{main}").splitlines()):
         print("A feature release is pending on main")
+        return False
+    return True
+
+
+def weekly_prepare_publish(source, build, tag, previous):
+    if weekly_ready(source, tag, previous):
+        prepare_publish(source, build, tag)
+
+
+def weekly_publish(source, build, tag, previous, publication):
+    if not weekly_ready(source, tag, previous):
         return
     token = weekly_token()
     publish_version(source, build, tag, token=token)
@@ -263,5 +284,6 @@ def weekly_publish(source, build, tag, previous, publication):
 
 
 if __name__ == "__main__":
-    {"stable": stable, "stable-publish": publish_version,
-     "weekly": weekly, "weekly-publish": weekly_publish}[sys.argv[1]](*sys.argv[2:])
+    {"stable": stable, "prepare-publish": prepare_publish, "stable-publish": publish_version,
+     "weekly": weekly, "weekly-prepare-publish": weekly_prepare_publish,
+     "weekly-publish": weekly_publish}[sys.argv[1]](*sys.argv[2:])

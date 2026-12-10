@@ -21,6 +21,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Configure the official Flathub remote
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
       - name: Resolve verified tool versions against main
         id: pins
         env:
@@ -30,8 +35,9 @@ jobs:
           git fetch origin refs/heads/main
           source="$(git rev-parse FETCH_HEAD)"
           work="$RUNNER_TEMP/tools"
-          mkdir -p "$work/packaging/ci" "$work/packaging/appimage" "$work/.github/actions/build" "$work/.github/workflows"
-          for file in packaging/ci/rust-version packaging/appimage/build.sh .github/actions/build/action.yml $(git ls-tree -r --name-only "$source" -- .github/workflows); do
+          for file in packaging/ci/rust-version packaging/appimage/build.sh packaging/flatpak/io.github.yrmuq.mako.yml \
+              $(git ls-tree -r --name-only "$source" -- .github/actions .github/workflows); do
+            mkdir -p "$work/$(dirname "$file")"
             git show "$source:$file" > "$work/$file"
           done
           cd "$work"

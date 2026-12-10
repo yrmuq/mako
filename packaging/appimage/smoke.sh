@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-only
 set -euo pipefail
-image="$(realpath "${1:?AppImage}")"
-mode="${2:?platform}"
+mode="${1:?platform}"
+shift
 scratch="$(mktemp -d)"
 
 cleanup() {
@@ -20,16 +20,19 @@ cleanup() {
     rm -rf -- "$scratch"
 }
 trap cleanup EXIT
-export XDG_RUNTIME_DIR="$scratch/runtime" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data"
-export XDG_STATE_HOME="$scratch/state"
+export XDG_RUNTIME_DIR="$scratch/runtime"
+if [[ ${1##*/} != flatpak ]]; then
+    export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state"
+    mkdir -m 700 "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+fi
 export APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1
-mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 
 case "$mode" in
     x11)
         unset WAYLAND_DISPLAY
         export XDG_SESSION_TYPE=x11
-        setsid "$image" > "$scratch/app.log" 2>&1 &
+        setsid "$@" > "$scratch/app.log" 2>&1 &
         app=$!
         for _ in {1..100}; do
             kill -0 "$app" 2>/dev/null || break
@@ -63,7 +66,7 @@ CONF
             sleep .25
         done
         if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-            WAYLAND_DEBUG=client setsid "$image" > "$scratch/app.log" 2>&1 &
+            WAYLAND_DEBUG=client setsid "$@" > "$scratch/app.log" 2>&1 &
             app=$!
             for _ in {1..100}; do
                 kill -0 "$app" 2>/dev/null || break
@@ -80,5 +83,5 @@ CONF
     *) exit 2 ;;
 esac
 tail -n 80 "$scratch/app.log" 2>/dev/null || true
-echo "MAKO-CI-0002: The AppImage did not map a native $mode window" >&2
+echo "MAKO-CI-0002: mako did not map a native $mode window" >&2
 exit 1
