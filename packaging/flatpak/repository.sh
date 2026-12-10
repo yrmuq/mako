@@ -25,6 +25,15 @@ EOF
 commit_flatpak() {
     local signer=$1 source=$2 repository=$3 version=$4
     flatpak build-commit-from --force --src-repo="$source" --no-update-summary \
-        --gpg-sign="$signer" --subject="mako $version" "$repository" "$app_ref"
-    flatpak build-update-repo --gpg-sign="$signer" "$repository"
+        --gpg-sign="$signer" --gpg-homedir="$GNUPGHOME" --subject="mako $version" "$repository" "$app_ref"
+    flatpak build-update-repo --gpg-sign="$signer" --gpg-homedir="$GNUPGHOME" "$repository"
+}
+
+restore_flatpak() {
+    local repository=$1 public_key=$2 url=$3
+    ostree --repo="$repository" remote add --set=gpg-verify-summary=true \
+        --gpg-import="$public_key" previous "$url"
+    ostree --repo="$repository" pull --mirror --depth=1 previous "$app_ref"
+    ostree --repo="$repository" rev-parse "$app_ref" >/dev/null
+    ostree --repo="$repository" remote delete previous
 }

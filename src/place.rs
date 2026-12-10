@@ -68,7 +68,8 @@ impl Kwin {
         let mut script = if std::env::var_os("FLATPAK_ID").is_some() {
             let runtime =
                 std::env::var_os("XDG_RUNTIME_DIR").ok_or("missing XDG runtime directory")?;
-            builder.tempfile_in(std::path::PathBuf::from(runtime).join("app/io.github.yrmuq.mako"))?
+            builder
+                .tempfile_in(std::path::PathBuf::from(runtime).join("app/io.github.yrmuq.mako"))?
         } else {
             builder.tempfile()?
         };

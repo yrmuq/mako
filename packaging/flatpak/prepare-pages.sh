@@ -29,11 +29,7 @@ status=$(curl --silent --show-error --retry 3 --max-time 30 --output /dev/null \
     --write-out '%{http_code}' "${url}summary")
 case "$status" in
     200)
-        ostree --repo="$repository" remote add --set=gpg-verify-summary=true \
-            --gpg-import="$work/key.gpg" previous "$url"
-        ostree --repo="$repository" pull --mirror --depth=1 previous "$app_ref"
-        ostree --repo="$repository" rev-parse "$app_ref" >/dev/null
-        ostree --repo="$repository" remote delete previous
+        restore_flatpak "$repository" "$work/key.gpg" "$url"
         ;;
     404)
         prior=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \

@@ -22,22 +22,37 @@ for _ in {1..50}; do
     if [[ $port =~ ^[0-9]+$ ]]; then break; fi
     sleep .1
 done
-write_ref "http://127.0.0.1:$port/repo/" "$work/key.gpg" > "$work/$app_id.flatpakref"
-flatpak install --user --noninteractive --assumeyes --from "$work/$app_id.flatpakref"
+url="http://127.0.0.1:$port/repo/"
+write_ref "$url" "$work/key.gpg" > "$work/$app_id.flatpakref"
+if ! flatpak install --user --noninteractive --assumeyes --from "$work/$app_id.flatpakref" ||
+    [[ $(flatpak info --user --show-origin "$app_id") != "$remote_name" ]]; then
+    echo 'MAKO-CI-0060: The signed installer did not install from the expected Flatpak remote' >&2
+    exit 1
+fi
 installed=$(flatpak info --user --show-commit "$app_id")
-test "$(flatpak info --user --show-origin "$app_id")" = "$remote_name"
 dbus-run-session -- flatpak run --command=sh "$app_id" -ec '
     mkdir -p "$XDG_CONFIG_HOME/mako"
     printf "width = 90\n" > "$XDG_CONFIG_HOME/mako/config.toml"
 '
 
-commit_flatpak "$signer" "$source" "$repository" current
-flatpak update --user --noninteractive --assumeyes "$app_id"
-test "$(flatpak info --user --show-commit "$app_id")" != "$installed"
-test "$(flatpak info --user --show-origin "$app_id")" = "$remote_name"
-dbus-run-session -- flatpak run --command=sh "$app_id" -ec '
+ostree --repo="$work/next" init --mode=archive
+restore_flatpak "$work/next" "$work/key.gpg" "$url"
+test "$(ostree --repo="$work/next" rev-parse "$app_ref")" = "$installed"
+commit_flatpak "$signer" "$source" "$work/next" current
+mv "$repository" "$work/prior"
+mv "$work/next" "$repository"
+if ! flatpak update --user --noninteractive --assumeyes "$app_id" ||
+    [[ $(flatpak info --user --show-commit "$app_id") == "$installed" ]] ||
+    [[ $(flatpak info --user --show-origin "$app_id") != "$remote_name" ]]; then
+    echo 'MAKO-CI-0061: The existing Flatpak installation did not advance on the same remote' >&2
+    exit 1
+fi
+if ! dbus-run-session -- flatpak run --command=sh "$app_id" -ec '
     grep -Fx "width = 90" "$XDG_CONFIG_HOME/mako/config.toml"
-'
+'; then
+    echo 'MAKO-CI-0062: The Flatpak update did not preserve the installed settings' >&2
+    exit 1
+fi
 echo 'Verified signed Flatpak installation, update and settings preservation'
 
 dbus-run-session -- xvfb-run -a -s '-screen 0 960x540x24 +extension COMPOSITE -nolisten tcp' \

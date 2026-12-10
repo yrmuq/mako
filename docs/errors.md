@@ -59,6 +59,9 @@
 | `MAKO-CI-0057` | The existing GitHub Pages Flatpak repository could not be recovered. |
 | `MAKO-CI-0058` | The deployed Flatpak commit or installer on GitHub Pages failed verification. |
 | `MAKO-CI-0059` | Flathub did not advertise a stable Freedesktop runtime for x86_64. |
+| `MAKO-CI-0060` | The signed Flatpak installer did not install from the expected remote. |
+| `MAKO-CI-0061` | The Flatpak update did not advance the installed commit on its existing remote. |
+| `MAKO-CI-0062` | The Flatpak update did not preserve the installed preferences. |
 | `MAKO-IMPORT-0001` | The selected ZIP could not be opened or read. |
 | `MAKO-IMPORT-0002` | The selected ZIP exceeds the archive size limit. |
 | `MAKO-IMPORT-0003` | The custom ZIP could not be installed. |
