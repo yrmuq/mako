@@ -6,6 +6,7 @@ app=$(realpath "${1:?AppImage}")
 shift
 script=$(realpath packaging/appimage/smoke.sh)
 
+status=0
 for spec in "$@"; do
     case "$spec" in
         ubuntu:*)
@@ -33,5 +34,6 @@ for spec in "$@"; do
             bash /smoke.sh /mako.AppImage x11
         '
         runuser -u smoke -- dbus-run-session -- bash /smoke.sh /mako.AppImage wayland
-    "
+    " || status=1
 done
+exit "$status"
