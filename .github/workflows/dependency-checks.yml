@@ -22,10 +22,11 @@ concurrency:
 jobs:
   candidate:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
-      contents: read
-      pull-requests: read
+      contents: write
+      pull-requests: write
+      actions: write
     outputs:
       source: ${{ steps.candidate.outputs.source }}
       base: ${{ steps.candidate.outputs.base }}
@@ -50,7 +51,7 @@ jobs:
   build:
     needs: candidate
     if: needs.candidate.outputs.source != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
       MAKO_CHANNEL: draft
@@ -70,8 +71,10 @@ jobs:
           test "$(git rev-parse HEAD^2)" = "$HEAD"
       - uses: ./.github/actions/build
   merge:
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
     needs: [candidate, scan, build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       actions: write
       contents: write
@@ -85,7 +88,8 @@ jobs:
         with:
           name: trivy-report
           path: scan-report
-      - name: Merge the verified revision into deps
+      - name: Merge the verified revision into main
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
@@ -93,3 +97,9 @@ jobs:
           BASE: ${{ needs.candidate.outputs.base }}
           SOURCE: ${{ needs.candidate.outputs.source }}
         run: python3 packaging/ci/dependency.py merge "$PR" "$HEAD" "$BASE" "$SOURCE" scan-report
+  sync:
+    needs: merge
+    if: needs.merge.outputs.merged == 'true'
+    uses: ./.github/workflows/sync-dev.yml
+    permissions:
+      contents: write

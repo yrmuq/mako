@@ -192,7 +192,7 @@ impl Settings {
         };
         fs::create_dir_all(parent).map_err(|error| {
             Fault::new(
-                "MAKO-CFG-0001",
+                "MAKO-CFG-0002",
                 format!("Could not create the config directory: {error}"),
             )
         })?;
@@ -234,13 +234,13 @@ impl Settings {
         let temporary = path.with_extension("toml.part");
         fs::write(&temporary, body).map_err(|error| {
             Fault::new(
-                "MAKO-CFG-0001",
+                "MAKO-CFG-0003",
                 format!("Could not write the config file: {error}"),
             )
         })?;
         fs::rename(&temporary, &path).map_err(|error| {
             Fault::new(
-                "MAKO-CFG-0001",
+                "MAKO-CFG-0004",
                 format!("Could not replace the config file: {error}"),
             )
         })

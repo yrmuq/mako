@@ -1,9 +1,7 @@
 name: Check
 on:
   pull_request:
-    branches: [main, dev, deps]
-  push:
-    branches: [dev, deps]
+    branches: [main, dev]
 
 permissions:
   contents: read
@@ -14,7 +12,11 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    if: >-
+      !(github.event.pull_request.base.ref == 'main' &&
+        ((github.event.pull_request.user.login == 'dependabot[bot]' && startsWith(github.head_ref, 'dependabot/')) ||
+         (github.event.pull_request.user.login == 'github-actions[bot]' && startsWith(github.head_ref, 'automation/mako-'))))
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -33,6 +35,6 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: mako-check-ubuntu24.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev
+          key: mako-check-ubuntu26.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus-x11 libfontconfig1-dev
       - run: sh packaging/check.sh

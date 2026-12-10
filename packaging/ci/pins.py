@@ -33,9 +33,48 @@ def replace(path, key, value):
     path.write_text(text)
 
 
+def raw(repo, path):
+    return gh("api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{repo}/contents/{path}")
+
+
+def image_tags(name):
+    config = raw("docker-library/official-images", f"library/{name}")
+    return [line.split(", ") for line in re.findall(r"(?m)^Tags: (.+)$", config)]
+
+
+def update_platforms():
+    catalog = raw("actions/runner-images", "README.md")
+    labels = [match[1] for line in catalog.splitlines()
+              if line.startswith("| Ubuntu ") and "| x64 |" in line
+              and "preview" not in line.lower() and "beta" not in line.lower()
+              for match in [re.search(r"`ubuntu-(\d+\.04)`", line)] if match]
+    if not labels:
+        raise SystemExit("MAKO-CI-0047: No supported Ubuntu LTS runner found")
+    ubuntu = max(labels, key=lambda version: int(version.split(".")[0]))
+    if not any(ubuntu in tags for tags in image_tags("ubuntu")):
+        raise SystemExit("MAKO-CI-0048: The matching Ubuntu LTS smoke image is unavailable")
+    fedora = next((tag for tags in image_tags("fedora") if "latest" in tags
+                   for tag in tags if tag.isdecimal()), None)
+    if fedora is None:
+        raise SystemExit("MAKO-CI-0049: No stable Fedora smoke image found")
+    for path in Path(".github/workflows").glob("*.yml"):
+        original = path.read_text()
+        updated = re.sub(r"(?m)^( +runs-on: )ubuntu-\d+\.04(-arm)?$",
+                         lambda match: f"{match[1]}ubuntu-{ubuntu}{match[2] or ''}", original)
+        updated = re.sub(r"(mako-check-ubuntu)\d+\.04", rf"\g<1>{ubuntu}", updated)
+        if updated != original:
+            path.write_text(updated)
+    build = Path(".github/actions/build/action.yml")
+    original = build.read_text()
+    updated = re.sub(r"(mako-appimage-ubuntu)\d+\.04", rf"\g<1>{ubuntu}", original)
+    updated = re.sub(r"ubuntu:\d+\.04 fedora:\d+", f"ubuntu:{ubuntu} fedora:{fedora}", updated)
+    if updated != original:
+        build.write_text(updated)
+
+
 tool, digest = asset("AppImage/appimagetool", lambda name: name == "appimagetool-x86_64.AppImage")
 if not re.fullmatch(r"continuous|v?\d+\.\d+\.\d+", tool):
-    raise SystemExit("MAKO-CI-0034: Unexpected appimagetool release tag")
+    raise SystemExit("MAKO-CI-0050: Unexpected appimagetool release tag")
 url = f"https://github.com/AppImage/appimagetool/releases/download/{tool}/appimagetool-x86_64.AppImage"
 replace("packaging/appimage/build.sh", "TOOL_URL", url)
 replace("packaging/appimage/build.sh", "TOOL_SHA", digest)
@@ -45,3 +84,5 @@ rust = re.search(r'(?m)^\[pkg\.rust\]\s+version = "(\d+\.\d+\.\d+) ', manifest)
 if not rust:
     raise SystemExit("MAKO-CI-0031: Invalid stable Rust manifest")
 Path("packaging/ci/rust-version").write_text(rust[1] + "\n")
+
+update_platforms()

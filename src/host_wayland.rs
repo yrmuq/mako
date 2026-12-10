@@ -43,13 +43,13 @@ pub fn run(
     })?;
     let (globals, mut queue) = registry_queue_init(&conn).map_err(|error| {
         Fault::new(
-            "MAKO-WL-0001",
+            "MAKO-WL-0005",
             format!("Could not read Wayland globals: {error}"),
         )
     })?;
     let qh = queue.handle();
     let compositor = CompositorState::bind(&globals, &qh)
-        .map_err(|_| Fault::new("MAKO-WL-0001", "The compositor did not offer wl_compositor"))?;
+        .map_err(|_| Fault::new("MAKO-WL-0006", "The compositor did not offer wl_compositor"))?;
     let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| {
         Fault::new(
             "MAKO-WL-0002",
@@ -57,7 +57,7 @@ pub fn run(
         )
     })?;
     let shm = Shm::bind(&globals, &qh)
-        .map_err(|_| Fault::new("MAKO-WL-0001", "The compositor did not offer wl_shm"))?;
+        .map_err(|_| Fault::new("MAKO-WL-0007", "The compositor did not offer wl_shm"))?;
     let surface = compositor.create_surface(&qh);
     let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Top, Some("mako"), None);
     // One anchored surface. Moving it under a held pointer makes KWin drop the connection.
@@ -74,7 +74,7 @@ pub fn run(
     drop(region);
     let pool = SlotPool::new(1920 * 1080 * 4, &shm).map_err(|error| {
         Fault::new(
-            "MAKO-WL-0003",
+            "MAKO-WL-0008",
             format!("Could not create a shared buffer: {error}"),
         )
     })?;
@@ -270,7 +270,7 @@ impl Host {
         let mut next = Vec::with_capacity(self.game.pets.len());
         let canvas = self.frames[index]
             .canvas(&mut self.pool)
-            .expect("MAKO-WL-0003: Could not draw a frame");
+            .expect("MAKO-WL-0009: Could not draw a frame");
         canvas.fill(0);
         for (x, y, image) in self.game.overlay_images() {
             blit(
@@ -335,7 +335,7 @@ impl Host {
         }
         self.frames[index]
             .attach_to(surface)
-            .expect("MAKO-WL-0003: Could not attach a frame");
+            .expect("MAKO-WL-0010: Could not attach a frame");
         self.layer.commit();
         drop(region);
         self.shown = next;
@@ -354,12 +354,12 @@ impl Host {
             let slot = self
                 .pool
                 .new_slot(bytes)
-                .expect("MAKO-WL-0003: Could not allocate a frame");
+                .expect("MAKO-WL-0011: Could not allocate a frame");
             self.pool.raw_data_mut(&slot).fill(0);
             let buffer = self
                 .pool
                 .create_buffer_in(&slot, width, height, stride, wl_shm::Format::Argb8888)
-                .expect("MAKO-WL-0003: Could not allocate a frame");
+                .expect("MAKO-WL-0011: Could not allocate a frame");
             self.frames.push(buffer);
         }
     }

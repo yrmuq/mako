@@ -14,31 +14,31 @@ concurrency:
 jobs:
   resolve:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       source: ${{ steps.pins.outputs.source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Resolve verified tool versions against deps
+      - name: Resolve verified tool versions against main
         id: pins
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch origin refs/heads/deps
+          git fetch origin refs/heads/main
           source="$(git rev-parse FETCH_HEAD)"
           work="$RUNNER_TEMP/tools"
-          mkdir -p "$work/packaging/ci" "$work/packaging/appimage"
-          for file in packaging/ci/rust-version packaging/appimage/build.sh; do
+          mkdir -p "$work/packaging/ci" "$work/packaging/appimage" "$work/.github/actions/build" "$work/.github/workflows"
+          for file in packaging/ci/rust-version packaging/appimage/build.sh .github/actions/build/action.yml $(git ls-tree -r --name-only "$source" -- .github/workflows); do
             git show "$source:$file" > "$work/$file"
           done
           cd "$work"
           git init -q
-          git add packaging
+          git add packaging .github
           python3 "$GITHUB_WORKSPACE/packaging/ci/pins.py"
-          git diff --binary -- packaging > "$RUNNER_TEMP/updates.patch"
+          git diff --binary -- packaging .github > "$RUNNER_TEMP/updates.patch"
           if [[ -s "$RUNNER_TEMP/updates.patch" ]]; then
             echo "source=$source" >> "$GITHUB_OUTPUT"
           fi
@@ -51,7 +51,7 @@ jobs:
   propose:
     needs: resolve
     if: needs.resolve.outputs.source != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
       actions: write
@@ -68,4 +68,5 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ needs.resolve.outputs.source }}
+          WORKFLOW_PUSH_TOKEN: ${{ secrets.MAKO_RELEASE_TOKEN }}
         run: python3 packaging/ci/propose.py tool-pins "$RUNNER_TEMP/updates.patch" "$SOURCE"

@@ -17,7 +17,7 @@ jobs:
       triage: true
   resolve:
     needs: scan
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     outputs:
@@ -38,38 +38,48 @@ jobs:
           SCANNED: ${{ needs.scan.outputs.source }}
         run: |
           set -euo pipefail
-          git fetch origin refs/heads/deps
+          git fetch origin refs/heads/main
           source="$(git rev-parse FETCH_HEAD)"
           report="$RUNNER_TEMP/scan-report"
           [[ "$SCANNED" == "$source" && "$(cat "$report/source")" == "$source" ]] || exit 0
           rustup toolchain install "$(cat packaging/ci/rust-version)" --profile minimal
-          export RUSTUP_TOOLCHAIN="$(cat packaging/ci/rust-version)"
+          RUSTUP_TOOLCHAIN="$(cat packaging/ci/rust-version)"
+          export RUSTUP_TOOLCHAIN
           work="$RUNNER_TEMP/crates"
           mkdir "$work"
           git show "$source:Cargo.toml" > "$work/Cargo.toml"
           git show "$source:Cargo.lock" > "$work/Cargo.lock"
-          if [[ -f "$report/waivers.json" ]]; then
-            git show "$source:.trivyignore.yaml" > "$work/.trivyignore.yaml"
-            cmp "$work/.trivyignore.yaml" "$report/waivers.yaml"
-            if ! /usr/bin/python3 -c 'import yaml'; then
-              sudo apt-get update
-              sudo apt-get install -y --no-install-recommends python3-yaml
-            fi
-          fi
           mkdir "$work/src"
           touch "$work/src/main.rs"
           git -C "$work" init -q
           git -C "$work" add -A
           cd "$work"
-          python3 "$GITHUB_WORKSPACE/packaging/ci/security.py" propose \
-            "$report" "$source" "$RUNNER_TEMP/advisories.json"
-          git diff --binary -- Cargo.lock Cargo.toml > "$RUNNER_TEMP/security-fixes.patch"
-          if [[ -f .trivyignore.yaml ]]; then
-            /usr/bin/python3 "$GITHUB_WORKSPACE/packaging/ci/security.py" clean-waivers \
-              "$report" "$source" .trivyignore.yaml
+          for kind in security-fixes security-major; do
+            command=propose
+            if [[ "$kind" == security-major ]]; then command=propose-major; fi
+            python3 "$GITHUB_WORKSPACE/packaging/ci/security.py" "$command" \
+              "$report" "$source" "$RUNNER_TEMP/$kind.json"
+            git diff --binary -- Cargo.lock Cargo.toml > "$RUNNER_TEMP/$kind.patch"
+            git restore -- Cargo.lock Cargo.toml
+          done
+          if [[ -f "$report/waivers.yaml" ]]; then
+            git show "$source:.trivyignore.yaml" > "$work/.trivyignore.yaml"
+            cmp "$work/.trivyignore.yaml" "$report/waivers.yaml"
+            git add .trivyignore.yaml
+            TODAY="$(date -u +%F)"
+            OBSERVED="$(jq -c '[.Results[].Vulnerabilities[]?.VulnerabilityID] | unique' "$report/repository.json")"
+            export TODAY OBSERVED
+            # shellcheck disable=SC2016
+            yq eval -i '
+              (strenv(OBSERVED) | from_json) as $observed |
+              .vulnerabilities |= map(select(
+                (.expired_at | tostring | split("T") | .[0]) > strenv(TODAY) and
+                (.id as $id | $observed | any_c(. == $id))
+              ))
+            ' .trivyignore.yaml
           fi
           git diff --binary -- .trivyignore.yaml > "$RUNNER_TEMP/waiver-cleanup.patch"
-          if [[ -s "$RUNNER_TEMP/security-fixes.patch" || -s "$RUNNER_TEMP/waiver-cleanup.patch" ]]; then
+          if [[ -s "$RUNNER_TEMP/security-fixes.patch" || -s "$RUNNER_TEMP/security-major.patch" || -s "$RUNNER_TEMP/waiver-cleanup.patch" ]]; then
             echo "source=$source" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -79,12 +89,14 @@ jobs:
           path: |
             ${{ runner.temp }}/security-fixes.patch
             ${{ runner.temp }}/waiver-cleanup.patch
-            ${{ runner.temp }}/advisories.json
+            ${{ runner.temp }}/security-major.patch
+            ${{ runner.temp }}/security-fixes.json
+            ${{ runner.temp }}/security-major.json
           if-no-files-found: error
   propose:
     needs: resolve
     if: needs.resolve.outputs.source != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
       actions: write
@@ -103,7 +115,7 @@ jobs:
           SOURCE: ${{ needs.resolve.outputs.source }}
         run: |
           set -euo pipefail
-          for kind in security-fixes waiver-cleanup; do
+          for kind in security-fixes security-major waiver-cleanup; do
             patch="$RUNNER_TEMP/$kind.patch"
             if [[ -s "$patch" ]]; then
               python3 packaging/ci/propose.py "$kind" "$patch" "$SOURCE"

@@ -50,7 +50,7 @@ fn watch_shutdown() -> Result<(), Fault> {
         libc::sigemptyset(&mut action.sa_mask);
         if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0 {
             return Err(Fault::new(
-                "MAKO-UI-0005",
+                "MAKO-UI-0006",
                 format!(
                     "Could not register the shutdown handler: {}",
                     std::io::Error::last_os_error()
@@ -307,7 +307,7 @@ impl Desktop {
                     self.hide_popup();
                 }
                 if let Err(error) = self.show_settings(chibis) {
-                    eprintln!("MAKO-UI-0002: Could not open settings: {error}");
+                    eprintln!("MAKO-UI-0007: Could not open settings: {error}");
                 }
             }
             Action::Pin => {
@@ -1121,7 +1121,12 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         .with_winit_event_loop_builder(event_loop)
         .with_winit_window_attributes_hook(window_attributes)
         .select()
-        .map_err(|error| Fault::new("MAKO-UI-0001", error.to_string()))?;
+        .map_err(|error| {
+            Fault::new(
+                "MAKO-UI-0001",
+                format!("Could not select the UI backend: {error}"),
+            )
+        })?;
     let (fullscreen, fullscreen_rx) = mpsc::channel();
     let _placement = match session {
         Session::Wayland => match crate::place::Kwin::install(fullscreen) {
@@ -1274,7 +1279,12 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
     if let Some(fault) = fault {
         return Err(fault);
     }
-    result.map_err(|error| Fault::new("MAKO-UI-0001", error.to_string()))
+    result.map_err(|error| {
+        Fault::new(
+            "MAKO-UI-0008",
+            format!("The UI event loop failed: {error}"),
+        )
+    })
 }
 
 #[cfg(test)]

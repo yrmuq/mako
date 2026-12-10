@@ -28,14 +28,18 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn load(code: &str) -> Self {
-        let bundled = match code {
-            "ru" => parse(RUSSIAN),
-            _ => parse(ENGLISH),
-        };
-        let Some(text) = read_external(code) else {
-            return bundled;
-        };
-        merge(parse(ENGLISH), parse(&text), bundled)
+        let english = parse(ENGLISH);
+        let selected = read_external(code)
+            .as_deref()
+            .map(parse)
+            .unwrap_or_else(|| {
+                if code == "ru" {
+                    parse(RUSSIAN)
+                } else {
+                    english.clone()
+                }
+            });
+        merge(english, selected)
     }
 
     pub fn text(&self, id: u32) -> &str {
@@ -67,20 +71,23 @@ pub fn system_code() -> &'static str {
     "en"
 }
 
-fn merge(english: Catalog, external: Catalog, bundled: Catalog) -> Catalog {
-    let mut entries = bundled.entries;
-    for (id, source) in english.entries {
-        let Some(found) = external.entries.get(&id) else {
-            continue;
-        };
-        if found.english != source.english
-            || found.text.is_empty()
-            || placeholders_differ(&source.english, &found.text)
-        {
-            continue;
-        }
-        entries.insert(id, found.clone());
-    }
+fn merge(english: Catalog, selected: Catalog) -> Catalog {
+    let entries = english
+        .entries
+        .into_iter()
+        .map(|(id, source)| {
+            let translation = selected.entries.get(&id).filter(|found| {
+                found.english == source.english
+                    && !found.text.is_empty()
+                    && !placeholders_differ(&source.english, &found.text)
+            });
+            let entry = translation.cloned().unwrap_or_else(|| Entry {
+                text: source.english.clone(),
+                english: source.english,
+            });
+            (id, entry)
+        })
+        .collect();
     Catalog { entries }
 }
 
@@ -183,15 +190,15 @@ mod tests {
     #[test]
     fn mismatched_english_side_falls_back() {
         let external = "9 = Exit = Выйти\n";
-        let merged = merge(parse(ENGLISH), parse(external), parse(ENGLISH));
+        let merged = merge(parse(ENGLISH), parse(external));
         assert_eq!(merged.text(ID_QUIT), "Quit");
     }
 
     #[test]
     fn empty_translation_falls_back() {
         let external = "9 = Quit =\n";
-        let merged = merge(parse(ENGLISH), parse(external), parse(RUSSIAN));
-        assert_eq!(merged.text(ID_QUIT), "Выход");
+        let merged = merge(parse(ENGLISH), parse(external));
+        assert_eq!(merged.text(ID_QUIT), "Quit");
     }
 
     #[test]

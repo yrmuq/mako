@@ -9,12 +9,13 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from changes import program_changed
 from version import number, write_version
 
 WEEK = timedelta(days=7)
 SHA = re.compile(r"[a-f0-9]{40}")
-RESERVATION = "mako-deps-week-"
-PUBLISHED = "mako-deps-published-"
+RESERVATION = "mako-weekly-reserved-"
+PUBLISHED = "mako-weekly-published-"
 REPO = os.environ.get("GITHUB_REPOSITORY")
 
 
@@ -43,19 +44,40 @@ def cutoff(created):
     return friday - WEEK if friday > created else friday
 
 
-def tip_at(ref, at):
-    return git("rev-list", "--first-parent", "-1", "--before=" + at.isoformat(), ref)
+def main_at(at):
+    pages = json.loads(gh("api", "--paginate", "--slurp",
+                          f"repos/{REPO}/activity?ref=refs/heads/main&direction=desc&per_page=100"))
+    head = api("git/ref/heads/main")["object"]["sha"]
+    return activity_tip((row for page in pages for row in page), at, head)
+
+
+def activity_tip(rows, at, head):
+    expected = head
+    for row in rows:
+        if row["after"] != expected:
+            break
+        if datetime.fromisoformat(row["timestamp"]) <= at and SHA.fullmatch(expected):
+            return expected
+        expected = row["before"]
+    raise SystemExit("MAKO-CI-0039: Repository activity does not prove the main tip at the cutoff")
 
 
 def tags(pattern, *args):
     return git("tag", "--list", pattern, *args).splitlines()
 
 
-def stable_versions(values):
-    return [(v, number(v)) for v in values if re.fullmatch(r"v\d+\.\d+\.0", v)]
+def stable_releases():
+    pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100"))
+    return [release["tag_name"] for page in pages for release in page
+            if release["published_at"] and not release["draft"] and not release["prerelease"]
+            and re.fullmatch(r"v\d+\.\d+\.\d+", release["tag_name"])]
 
 
-def next_prerelease(series, values):
+def latest_stable():
+    return max(stable_releases(), key=number, default="")
+
+
+def next_patch(series, values):
     patches = []
     for value in values:
         version = number(value)
@@ -103,10 +125,15 @@ def stable(merge, bundle):
     parents = git("show", "-s", "--format=%P", merge).split()
     if len(parents) != 2 or git("show", "-s", "--format=%s", merge) != "Merge branch 'dev'":
         return
+    previous = max(set(stable_releases()) & set(tags("v*", "--merged", parents[0])),
+                   key=number, default="")
+    if not program_changed(parents[0], parents[1], release=True) or not program_changed(
+            previous or os.environ.get("BEFORE"), merge, release=True):
+        print("Skipping a merge without releasable program changes")
+        return
     check_gate(parents[1])
-    previous = stable_versions(tags("v*", "--merged", parents[0]))
     if previous:
-        _, (major, minor, _) = max(previous, key=lambda x: x[1])
+        major, minor, _ = number(previous)
         version = f"{major}.{minor + 1}.0"
     else:
         version = git("show", f"{merge}:VERSION")
@@ -124,43 +151,95 @@ def weekly():
     moment = cutoff(datetime.fromisoformat(created))
     day = moment.date().isoformat()
     reservation, publication = RESERVATION + day, PUBLISHED + day
-    git("fetch", "origin", "--tags", "deps:refs/remotes/origin/deps", "main:refs/remotes/origin/main")
     if tags(publication):
-        outputs(published="true")
+        print("This cutoff has already been published")
         return
     if tags(reservation):
         state = json.loads(git("for-each-ref", "--format=%(contents)", f"refs/tags/{reservation}"))
-        source, version = state["source"], state["version"]
+        source, version, previous = (state[key] for key in ("source", "version", "previous"))
         build = git("rev-parse", f"{reservation}^{{commit}}")
         if not SHA.fullmatch(source) or git("rev-parse", f"{build}^") != source:
             raise SystemExit("MAKO-CI-0016: Weekly reservation does not match the stored source")
     else:
-        source = tip_at("origin/deps", moment)
-        if not source or source == tip_at("origin/deps", moment - WEEK):
-            print("No changes entered deps between Friday cutoffs")
-            return
-        pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100"))
-        published = (r["tag_name"] for page in pages for r in page
-                     if not r["draft"] and not r["prerelease"] and r["published_at"]
-                     and datetime.fromisoformat(r["published_at"]) <= moment)
-        previous = stable_versions(published)
+        source = main_at(moment)
+        previous = latest_stable()
         if not previous:
             raise SystemExit("MAKO-CI-0017: A weekly release requires a stable version")
-        _, series = max(previous, key=lambda x: x[1])
-        used = [tag for tag in tags("v*") if re.fullmatch(r"v\d+\.\d+\.\d+", tag)]
+        if not is_ancestor(previous, source):
+            print("The latest stable release already covers this cutoff or is newer than its snapshot")
+            return
+        if not program_changed(previous, source, release=True):
+            print("No releasable program changes at the cutoff")
+            return
+        used = set(stable_releases()) | {tag for tag in tags("v*") if re.fullmatch(r"v\d+\.\d+\.\d+", tag)}
         for tag in tags(RESERVATION + "*"):
-            used.append(json.loads(git("for-each-ref", "--format=%(contents)", f"refs/tags/{tag}"))["version"])
-        version = next_prerelease(series, used)
+            used.add(json.loads(git("for-each-ref", "--format=%(contents)", f"refs/tags/{tag}"))["version"])
+        version = next_patch(number(previous), used)
         build = version_commit(source, version)
-        git("-c", "user.name=github-actions[bot]", "-c",
-            "user.email=41898282+github-actions[bot]@users.noreply.github.com", "tag", "-a",
-            reservation, "-m", json.dumps({"source": source, "version": version}), build)
+        git("-c", "user.name=github-actions[bot]",
+            "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com", "tag", "-a",
+            reservation, "-m", json.dumps({"source": source, "version": version, "previous": previous}), build)
         git("push", "origin", f"refs/tags/{reservation}")
-    outputs(source=source, build=build, tag="v" + version, publication=publication, published="false")
+    outputs(source=source, build=build, tag="v" + version, previous=previous, publication=publication)
+
+
+def is_ancestor(ancestor, descendant):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, descendant]).returncode == 0
+
+
+def integrate_version(source, build, tag):
+    git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main")
+    main = git("rev-parse", "origin/main")
+    if not is_ancestor(source, main):
+        raise SystemExit("MAKO-CI-0040: The release source is absent from main")
+    if is_ancestor(build, main):
+        return
+    if main != source:
+        git("checkout", "--detach", main)
+        git("-c", "user.name=github-actions[bot]",
+            "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+            "merge", "--strategy=ours", "--no-ff", "--no-commit", build)
+        write_version(tag[1:])
+        git("add", "VERSION", "Cargo.toml", "Cargo.lock")
+        git("-c", "user.name=github-actions[bot]",
+            "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+            "commit", "-m", f"Integrate version {tag[1:]} into main")
+        build = git("rev-parse", "HEAD")
+    git("-c", "http.https://github.com/.extraheader=", "-c", "credential.helper=",
+        "-c", "credential.helper=!gh auth git-credential", "push", "origin", f"{build}:refs/heads/main")
+
+
+def publish_version(source, build, tag):
+    if git("rev-parse", f"{build}^") != source:
+        raise SystemExit("MAKO-CI-0051: The release build does not match the verified source")
+    if not tags(tag):
+        git("tag", tag, build)
+        git("push", "origin", f"refs/tags/{tag}")
+    if git("rev-parse", f"{tag}^{{commit}}") != build:
+        raise SystemExit("MAKO-CI-0041: The release tag already points to a different commit")
+    subprocess.run(["sh", "packaging/ci/publish.sh", tag], check=True)
+    integrate_version(source, build, tag)
+
+
+def weekly_publish(source, build, tag, previous, publication):
+    latest = latest_stable()
+    if latest not in {previous, tag}:
+        print("The stable release changed after the weekly reservation")
+        return
+    main = git("rev-parse", "origin/main")
+    if not is_ancestor(source, main):
+        raise SystemExit("MAKO-CI-0040: The reserved source is absent from main")
+    if latest != tag and any(line == "Merge branch 'dev'" for line in
+                             git("log", "--first-parent", "--format=%s", f"{source}..{main}").splitlines()):
+        print("A feature release is pending on main")
+        return
+    publish_version(source, build, tag)
+    if not tags(publication):
+        git("tag", publication, build)
+        git("push", "origin", f"refs/tags/{publication}")
+    outputs(published="true")
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "stable":
-        stable(*sys.argv[2:])
-    else:
-        weekly()
+    {"stable": stable, "stable-publish": publish_version,
+     "weekly": weekly, "weekly-publish": weekly_publish}[sys.argv[1]](*sys.argv[2:])
