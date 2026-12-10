@@ -101,6 +101,25 @@ jobs:
           if [[ -e "$file" || -L "$file" ]]; then
             [[ -f "$file" && ! -L "$file" ]]
             yq -o=json '.vulnerabilities // []' "$file" > scan-report/waivers.json
+            limit="$(date -u -d '+30 days' +%F)"
+            jq -e --arg limit "$limit" '
+              type == "array" and all(.[];
+                type == "object" and
+                (.id | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9.-]{1,63}$")) and
+                (.statement | type == "string" and test("\\S")) and
+                (.expired_at | tostring | split("T") | .[0] |
+                  test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") and . <= $limit) and
+                ((.paths // []) as $paths | (.purls // []) as $purls |
+                  ($paths | type == "array") and ($purls | type == "array") and
+                  ($paths | length) + ($purls | length) > 0 and
+                  all($paths[]; type == "string" and length > 0 and
+                    (startswith("/") | not) and (split("/") | all(. != ".." and . != ".")) and
+                    (contains("*") or contains("?") or contains("[") or contains("\\") | not)) and
+                  all($purls[]; type == "string" and startswith("pkg:"))))
+            ' scan-report/waivers.json >/dev/null || {
+              echo 'MAKO-CI-0054: Trivy waivers require an exact scope, a reason, and expiry within 30 days' >&2
+              exit 1
+            }
             cp "$file" scan-report/waivers.yaml
             echo 'present=true' >> "$GITHUB_OUTPUT"
           fi

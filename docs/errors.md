@@ -53,6 +53,8 @@
 | `MAKO-CI-0051` | A release build commit has a different parent from the verified source. |
 | `MAKO-CI-0052` | The token for weekly Git tags is unavailable. |
 | `MAKO-CI-0053` | A newer stable version was already published. |
+| `MAKO-CI-0054` | A Trivy waiver lacks a valid advisory, exact scope, reason, or expiry within 30 days. |
+| `MAKO-CI-0055` | The synchronized dev branch could not be pushed after a retry. |
 | `MAKO-IMPORT-0001` | The selected ZIP could not be opened or read. |
 | `MAKO-IMPORT-0002` | The selected ZIP exceeds the archive size limit. |
 | `MAKO-IMPORT-0003` | The custom ZIP could not be installed. |

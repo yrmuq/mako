@@ -13,7 +13,9 @@ for spec in "$@"; do
             install='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends dbus-x11 fontconfig fonts-dejavu-core libegl1 libgl1 libgl1-mesa-dri libxcb-xkb1 sway x11-utils xauth xvfb'
             ;;
         fedora:*)
-            install='dnf -y install dbus-daemon dejavu-sans-fonts fontconfig mesa-dri-drivers mesa-libEGL mesa-libGL shadow-utils sway xorg-x11-server-Xvfb xorg-x11-xauth xwininfo'
+            # Sway's scheduling capability is outside Docker's default capability set.
+            install='dnf -y install dbus-daemon dejavu-sans-fonts fontconfig libcap mesa-dri-drivers mesa-libEGL mesa-libGL shadow-utils sway xorg-x11-server-Xvfb xorg-x11-xauth xwininfo
+            if test -n "$(getcap /usr/bin/sway)"; then setcap -r /usr/bin/sway; fi'
             ;;
         *) printf 'MAKO-CI-0045: Unrecognized smoke-test image %s\n' "$spec" >&2; exit 1 ;;
     esac

@@ -196,6 +196,9 @@ def merge(number, head, base, source, report):
         if not marker or not (records := json.loads(marker[1])):
             raise SystemExit("MAKO-CI-0022: Missing verified advisories for the security proposal")
         confirm(report, source, records)
+    if main_sha() != base:
+        dispatch(pr)
+        return
     gh("pr", "merge", str(pr["number"]), "--repo", REPO, "--merge",
        "--match-head-commit", head, "--delete-branch")
     outputs(merged="true")
