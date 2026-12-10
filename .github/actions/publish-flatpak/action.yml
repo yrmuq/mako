@@ -27,21 +27,25 @@ runs:
       with:
         path: ${{ runner.temp }}/flatpak-site
     - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-      id: deployment
     - name: Verify the deployed signature and commit
       shell: bash
       env:
         COMMIT: ${{ steps.repo.outputs.commit }}
       run: |
         set -euo pipefail
+        . packaging/flatpak/repository.sh
         url=https://yrmuq.github.io/mako
-        gpg --batch --dearmor < packaging/flatpak/repository.asc > "$RUNNER_TEMP/mako-flatpak.gpg"
-        flatpak remote-add --user --gpg-import="$RUNNER_TEMP/mako-flatpak.gpg" mako-release "$url/flatpak/"
+        key="$RUNNER_TEMP/mako-flatpak.gpg"
+        gpg --batch --dearmor < packaging/flatpak/repository.asc > "$key"
         for _ in {1..20}; do
-          if [[ "$(curl -fsS --max-time 10 "$url/flatpak-commit?commit=$COMMIT" || true)" == "$COMMIT" &&
-                "$(flatpak remote-info --user --show-commit mako-release io.github.yrmuq.mako//stable || true)" == "$COMMIT" ]] &&
-              curl -fsS --max-time 10 "$url/io.github.yrmuq.mako.flatpakref?commit=$COMMIT" | cmp - dist/io.github.yrmuq.mako.flatpakref; then
-            exit 0
+          if [[ "$(curl -fsS --max-time 10 "$url/flatpak-commit?commit=$COMMIT" || true)" == "$COMMIT" ]]; then
+            repo=$(mktemp -d "$RUNNER_TEMP/verify-flatpak.XXXXXX")
+            ostree --repo="$repo" init --mode=archive
+            if restore_flatpak "$repo" "$key" "$url/flatpak/" &&
+                [[ "$(ostree --repo="$repo" rev-parse "$app_ref")" == "$COMMIT" ]] &&
+                curl -fsS --max-time 10 "$url/$app_id.flatpakref?commit=$COMMIT" | cmp - "dist/$app_id.flatpakref"; then
+              exit 0
+            fi
           fi
           sleep 5
         done

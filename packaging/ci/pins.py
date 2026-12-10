@@ -78,11 +78,15 @@ def update_flatpak_runtime():
         "flatpak", "remote-ls", "--user", "--runtime", "--arch=x86_64",
         "--columns=application,branch", "flathub",
     ], text=True)
-    runtime = [match[1] for line in result.splitlines()
-               if (match := re.fullmatch(r"org\.freedesktop\.Platform\s+(\d+\.08)", line.strip()))]
-    if not runtime:
+    refs = {}
+    for line in result.splitlines():
+        if match := re.fullmatch(r"(org\.freedesktop\.\S+)\s+(\d+\.08)", line.strip()):
+            refs.setdefault(match[2], set()).add(match[1])
+    required = {"org.freedesktop.Platform", "org.freedesktop.Sdk", "org.freedesktop.Sdk.Extension.rust-stable"}
+    branches = [branch for branch, available in refs.items() if required <= available]
+    if not branches:
         raise SystemExit("MAKO-CI-0059: Flathub has no stable Freedesktop runtime for x86_64")
-    branch = max(runtime, key=lambda version: int(version.split(".")[0]))
+    branch = max(branches, key=lambda version: int(version.split(".")[0]))
     manifest = Path("packaging/flatpak/io.github.yrmuq.mako.yml")
     original = manifest.read_text()
     updated = re.sub(r"(?m)^runtime-version: '[^']+'$", f"runtime-version: '{branch}'", original)

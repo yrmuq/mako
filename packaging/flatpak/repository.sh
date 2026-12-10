@@ -32,8 +32,8 @@ commit_flatpak() {
 restore_flatpak() {
     local repository=$1 public_key=$2 url=$3
     ostree --repo="$repository" remote add --set=gpg-verify-summary=true \
-        --gpg-import="$public_key" previous "$url"
-    ostree --repo="$repository" pull --mirror --depth=1 previous "$app_ref"
-    ostree --repo="$repository" rev-parse "$app_ref" >/dev/null
+        --gpg-import="$public_key" previous "$url" || return
+    ostree --repo="$repository" pull --mirror --depth=1 previous "$app_ref" || return
+    ostree --repo="$repository" rev-parse "$app_ref" >/dev/null || return
     ostree --repo="$repository" remote delete previous
 }

@@ -55,6 +55,18 @@ if ! dbus-run-session -- flatpak run --command=sh "$app_id" -ec '
 fi
 echo 'Verified signed Flatpak installation, update and settings preservation'
 
-dbus-run-session -- xvfb-run -a -s '-screen 0 960x540x24 +extension COMPOSITE -nolisten tcp' \
-    bash packaging/appimage/smoke.sh x11 flatpak run "$app_id"
-dbus-run-session -- bash packaging/appimage/smoke.sh wayland flatpak run --env=WAYLAND_DEBUG=client "$app_id"
+dbus-run-session -- bash -ec '
+    /usr/bin/python3 packaging/flatpak/test-watcher.py "$1/registrations" "$1/watcher-ready" &
+    trap "kill $! 2>/dev/null || true" EXIT
+    for _ in {1..50}; do
+        if [[ -f $1/watcher-ready ]]; then break; fi
+        sleep .1
+    done
+    xvfb-run -a -s "-screen 0 960x540x24 +extension COMPOSITE -nolisten tcp" \
+        bash packaging/appimage/smoke.sh x11 flatpak run "$2"
+    bash packaging/appimage/smoke.sh wayland flatpak run --env=WAYLAND_DEBUG=client "$2"
+    if [[ ! -s $1/registrations ]] || [[ $(wc -l < "$1/registrations") -lt 2 ]]; then
+        echo "MAKO-CI-0063: The Flatpak tray did not register in both native sessions" >&2
+        exit 1
+    fi
+' -- "$work" "$app_id"

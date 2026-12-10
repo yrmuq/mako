@@ -23,7 +23,7 @@ runs:
           dpkg-deb --extract "$deb" bundle
         done
         echo "MAKO_X11_BUNDLE=$x11_libraries/bundle/usr" >> "$GITHUB_ENV"
-    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: cache
       if: env.MAKO_SKIP_CACHE != 'true'
       with:
@@ -40,7 +40,7 @@ runs:
         sh packaging/check.sh
         sh packaging/appimage/build.sh
         sh packaging/appimage/check.sh
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: env.MAKO_SKIP_CACHE != 'true' && steps.cache.outputs.cache-hit != 'true'
       with:
         path: |

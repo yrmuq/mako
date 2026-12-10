@@ -23,7 +23,7 @@ jobs:
       previous: ${{ steps.release.outputs.previous }}
       publication: ${{ steps.release.outputs.publication }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -48,12 +48,12 @@ jobs:
       MAKO_CHANNEL: stable
       MAKO_ASSET_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.reserve.outputs.tag }}/mako-x86_64.AppImage
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.reserve.outputs.build }}
           fetch-depth: 2
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: trivy-report
           path: ${{ runner.temp }}/scan-report
@@ -66,7 +66,7 @@ jobs:
           test "$(cat "$RUNNER_TEMP/scan-report/purpose")" = release
       - uses: ./.github/actions/build
       - uses: ./.github/actions/flatpak
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: weekly-packages
           path: |
@@ -87,12 +87,12 @@ jobs:
     outputs:
       published: ${{ steps.release.outputs.published }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: main
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: weekly-packages
           path: dist
