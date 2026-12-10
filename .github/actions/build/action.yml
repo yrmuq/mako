@@ -18,7 +18,7 @@ runs:
         sudo apt-get install -y --no-install-recommends libfontconfig1-dev file squashfs-tools zsync
         x11_libraries="$(mktemp -d "$RUNNER_TEMP/mako-x11.XXXXXXXX")"
         cd "$x11_libraries"
-        apt-get download libxkbcommon-x11-0 libxcb-xkb1
+        apt-get download libxkbcommon-x11-0 libxcb-xkb1 libxcursor1 libxfixes3 libxi6 libxrender1
         for deb in ./*.deb; do
           dpkg-deb --extract "$deb" bundle
         done
@@ -32,7 +32,8 @@ runs:
           ~/.cargo/git
           target
           packaging/appimage/build/cache
-        key: mako-appimage-ubuntu26.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'packaging/appimage/*.sh', '.github/actions/build/action.yml') }}
+        key: mako-appimage-ubuntu26.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'packaging/appimage/build.sh', 'packaging/appimage/host-libraries.sh', '.github/actions/build/action.yml') }}
+        restore-keys: mako-appimage-ubuntu26.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
     - name: Check and build the AppImage
       shell: bash
       run: |

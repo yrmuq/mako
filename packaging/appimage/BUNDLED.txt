@@ -1,4 +1,5 @@
 The AppImage bundles the mako binary, its language catalogs and the Breeze
 controls for the tray panel. See Breeze-LICENSE.txt in the AppImage.
-The AppImage also bundles the XKB X11 module and the XCB XKB extension.
+The AppImage also bundles the X11 XKB, cursor, input, and rendering extensions
+loaded by the windowing toolkit.
 Wayland, libxkbcommon, OpenGL drivers and Fontconfig are provided by the host.

@@ -4,7 +4,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 ARCH=$(uname -m)
 . packaging/appimage/channel.sh
 image=mako-$ARCH.AppImage
-for lib in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+for lib in libxkbcommon-x11.so.0 libxcb-xkb.so.1 libXcursor.so.1 libXfixes.so.3 libXi.so.6 libXrender.so.1; do
     test -f "packaging/appimage/build/AppDir/usr/lib/$lib"
 done
 . packaging/appimage/host-libraries.sh

@@ -51,8 +51,8 @@ ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 done
 
-# Winit loads the XKB X11 module at runtime, so it is absent from the binary's ldd output.
-for library in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+# Winit loads X11 toolkit extensions at runtime, outside the binary's ldd inventory.
+for library in libxkbcommon-x11.so.0 libxcb-xkb.so.1 libXcursor.so.1 libXfixes.so.3 libXi.so.6 libXrender.so.1; do
     if [ -n "${MAKO_X11_BUNDLE:-}" ]; then
         source="$MAKO_X11_BUNDLE/lib/x86_64-linux-gnu/$library"
     else
@@ -64,7 +64,7 @@ for library in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
     fi
     cp -L "$source" "$APPDIR/usr/lib/$library"
 done
-for package in libxkbcommon-x11-0 libxcb-xkb1; do
+for package in libxkbcommon-x11-0 libxcb-xkb1 libxcursor1 libxfixes3 libxi6 libxrender1; do
     copyright="${MAKO_X11_BUNDLE:-/usr}/share/doc/$package/copyright"
     if [ -r "$copyright" ]; then
         cp "$copyright" "$APPDIR/usr/share/doc/mako/$package-LICENSE.txt"
