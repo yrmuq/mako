@@ -112,7 +112,7 @@ Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$X
 
 ### AppImage
 
-Download the `x86_64` AppImage from the [latest stable release](https://github.com/yrmuq/mako/releases/latest) or [release archive](https://github.com/yrmuq/mako/releases). It requires Linux with glibc and KDE Plasma. A native Wayland session needs `zwlr_layer_shell_v1`, which KWin 6.7 provides. Current builds are tested on Ubuntu 26.04 and Fedora 45.
+Download the `x86_64` AppImage from the [latest stable release](https://github.com/yrmuq/mako/releases/latest) or [release archive](https://github.com/yrmuq/mako/releases). It requires Linux with glibc 2.43 or newer and KDE Plasma. A native Wayland session needs `zwlr_layer_shell_v1`, which KWin 6.7 provides. Current builds are tested on Ubuntu 26.04 and Fedora 45.
 
 Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). Its embedded update metadata points to the release's `.zsync` file for stable updates. Development drafts have no update channel.
 
