@@ -47,13 +47,19 @@ case "$mode" in
         ;;
     wayland)
         unset DISPLAY WAYLAND_DISPLAY
-        export XDG_SESSION_TYPE=wayland WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-        cat > "$scratch/sway.conf" <<'CONF'
+        export XDG_SESSION_TYPE=wayland
+        if [[ ${MAKO_SMOKE_COMPOSITOR:-sway} == kwin ]]; then
+            setsid kwin_wayland --virtual --width 960 --height 540 --socket wayland-mako \
+                > "$scratch/wayland.log" 2>&1 &
+        else
+            export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+            cat > "$scratch/sway.conf" <<'CONF'
 xwayland disable
 output HEADLESS-1 mode 960x540
 output HEADLESS-1 bg #333345 solid_color
 CONF
-        setsid sway -c "$scratch/sway.conf" > "$scratch/sway.log" 2>&1 &
+            setsid sway -c "$scratch/sway.conf" > "$scratch/wayland.log" 2>&1 &
+        fi
         compositor=$!
         for _ in {1..80}; do
             for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
@@ -78,7 +84,7 @@ CONF
                 sleep .25
             done
         fi
-        tail -n 40 "$scratch/sway.log"
+        tail -n 40 "$scratch/wayland.log"
         ;;
     *) exit 2 ;;
 esac
