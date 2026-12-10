@@ -15,10 +15,10 @@ runs:
         rustup toolchain install "$TOOLCHAIN" --profile minimal --component rustfmt,clippy
         echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends libfontconfig1-dev file zsync
+        sudo apt-get install -y --no-install-recommends libfontconfig1-dev file squashfs-tools zsync
         x11_libraries="$(mktemp -d "$RUNNER_TEMP/mako-x11.XXXXXXXX")"
         cd "$x11_libraries"
-        apt-get download libxkbcommon-x11-0 libxcb-xkb1
+        apt-get download libxkbcommon-x11-0 libxcb-xkb1 libxcursor1 libxfixes3 libxi6 libxrender1
         for deb in ./*.deb; do
           dpkg-deb --extract "$deb" bundle
         done
@@ -32,7 +32,8 @@ runs:
           ~/.cargo/git
           target
           packaging/appimage/build/cache
-        key: mako-appimage-ubuntu24.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'packaging/appimage/build.sh') }}
+        key: mako-appimage-ubuntu26.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'packaging/appimage/build.sh', 'packaging/appimage/host-libraries.sh', '.github/actions/build/action.yml') }}
+        restore-keys: mako-appimage-ubuntu26.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-
     - name: Check and build the AppImage
       shell: bash
       run: |
@@ -48,12 +49,6 @@ runs:
           target
           packaging/appimage/build/cache
         key: ${{ steps.cache.outputs.cache-primary-key }}
-    - name: Verify native Linux startup
+    - name: Verify native Linux startup in Ubuntu and Fedora
       shell: bash
-      run: |
-        sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils sway grim webp dbus-x11
-        status=0
-        xvfb-run -a -s '-screen 0 960x540x24 +extension COMPOSITE' dbus-run-session -- \
-          bash packaging/appimage/smoke.sh dist/mako-x86_64.AppImage x11 || status=1
-        dbus-run-session -- bash packaging/appimage/smoke.sh dist/mako-x86_64.AppImage wayland || status=1
-        exit "$status"
+      run: bash packaging/appimage/smoke-containers.sh dist/mako-x86_64.AppImage ubuntu:26.04 fedora:45

@@ -1,11 +1,11 @@
 name: Trivy
 on:
   pull_request:
-    branches: [main, dev, deps]
+    branches: [main, dev]
   workflow_dispatch:
     inputs:
       source:
-        description: Exact dev SHA for a release check. Leave blank for deps.
+        description: Exact dev SHA for a release check. Leave blank for main.
         type: string
       release:
         description: Block on fixable HIGH and CRITICAL findings
@@ -31,7 +31,11 @@ permissions:
 
 jobs:
   scan:
-    runs-on: ubuntu-24.04
+    if: >-
+      ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'main' ||
+          (github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.user.login != 'github-actions[bot]') ||
+          inputs.source != '' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     outputs:
       source: ${{ steps.target.outputs.sha }}
@@ -49,12 +53,12 @@ jobs:
           RELEASE_GATE: ${{ inputs.release }}
         run: |
           set -euo pipefail
-          if [[ "$RELEASE_GATE" == true ]]; then
+          if [[ "$RELEASE_GATE" == true && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             [[ "$GITHUB_REF" == refs/heads/dev && "$REQUESTED" == "$GITHUB_SHA" &&
                "$REQUESTED" == "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" ]]
           fi
           if [[ -z "$REQUESTED" ]]; then
-            REQUESTED="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/deps" --jq .object.sha)"
+            REQUESTED="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           fi
           [[ "$REQUESTED" =~ ^[0-9a-f]{40}$ ]]
           echo "sha=$REQUESTED" >> "$GITHUB_OUTPUT"
@@ -88,20 +92,36 @@ jobs:
           output: scan-report/repository.json
           timeout: 10m
           cache: false
-      - name: Validate the temporary waivers
+      - name: Prepare the native Trivy ignore file
         if: inputs.release || inputs.triage
         id: waivers
         run: |
+          set -euo pipefail
           file=target/.trivyignore.yaml
           if [[ -e "$file" || -L "$file" ]]; then
-            if ! /usr/bin/python3 -c 'import yaml'; then
-              sudo apt-get update
-              sudo apt-get install -y --no-install-recommends python3-yaml
-            fi
-            /usr/bin/python3 automation/packaging/ci/waivers.py "$file" scan-report
-            if [[ -f scan-report/waivers.yaml ]]; then
-              echo 'present=true' >> "$GITHUB_OUTPUT"
-            fi
+            [[ -f "$file" && ! -L "$file" ]]
+            yq -o=json '.vulnerabilities // []' "$file" > scan-report/waivers.json
+            limit="$(date -u -d '+30 days' +%F)"
+            jq -e --arg limit "$limit" '
+              type == "array" and all(.[];
+                type == "object" and
+                (.id | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9.-]{1,63}$")) and
+                (.statement | type == "string" and test("\\S")) and
+                (.expired_at | tostring | split("T") | .[0] |
+                  test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") and . <= $limit) and
+                ((.paths // []) as $paths | (.purls // []) as $purls |
+                  ($paths | type == "array") and ($purls | type == "array") and
+                  ($paths | length) + ($purls | length) > 0 and
+                  all($paths[]; type == "string" and length > 0 and
+                    (startswith("/") | not) and (split("/") | all(. != ".." and . != ".")) and
+                    (contains("*") or contains("?") or contains("[") or contains("\\") | not)) and
+                  all($purls[]; type == "string" and startswith("pkg:"))))
+            ' scan-report/waivers.json >/dev/null || {
+              echo 'MAKO-CI-0054: Trivy waivers require an exact scope, a reason, and expiry within 30 days' >&2
+              exit 1
+            }
+            cp "$file" scan-report/waivers.yaml
+            echo 'present=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Evaluate waivers with Trivy
         if: steps.waivers.outputs.present == 'true'

@@ -717,7 +717,7 @@ fn from_path(path: &Path, id: &str) -> Result<Pack, Fault> {
     })?;
     if meta.len() > MAX_TOTAL {
         return Err(Fault::new(
-            "MAKO-PACK-0001",
+            "MAKO-PACK-0006",
             "The chibi archive could not be read: it is too large",
         ));
     }
@@ -751,8 +751,8 @@ fn from_reader<R: Read + Seek>(id: &str, reader: R) -> Result<Pack, Fault> {
             name.clone(),
             crop(decode(&bytes).map_err(|error| {
                 Fault::new(
-                    "MAKO-PACK-0003",
-                    format!("A chibi picture is not a PNG: {name}: {error}"),
+                    error.code,
+                    format!("Could not decode {name}: {}", error.message),
                 )
             })?)?,
         );
@@ -789,14 +789,14 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Raw, Fault> {
             .map_err(archive_read_error)?;
         if buf.len() as u64 > MAX_FILE {
             return Err(Fault::new(
-                "MAKO-PACK-0001",
+                "MAKO-PACK-0007",
                 "The chibi archive could not be read: a file is too large",
             ));
         }
         total += buf.len() as u64;
         if total > MAX_TOTAL {
             return Err(Fault::new(
-                "MAKO-PACK-0001",
+                "MAKO-PACK-0006",
                 "The chibi archive could not be read: it is too large",
             ));
         }
@@ -819,7 +819,7 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Raw, Fault> {
 fn utf8_text(bytes: &[u8]) -> Result<String, Fault> {
     String::from_utf8(bytes.to_vec()).map_err(|_| {
         Fault::new(
-            "MAKO-PACK-0001",
+            "MAKO-PACK-0008",
             "The chibi archive could not be read: a text file is not UTF-8",
         )
     })
@@ -1175,16 +1175,18 @@ fn decode(bytes: &[u8]) -> Result<Pixmap, Fault> {
         .map_err(|_| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
     let size = reader
         .output_buffer_size()
-        .ok_or_else(|| Fault::new("MAKO-PACK-0003", "A chibi picture is too large to decode"))?;
+        .ok_or_else(|| Fault::new("MAKO-PACK-0009", "A chibi picture is too large to decode"))?;
     let mut buf = vec![0; size];
     let info = reader
         .next_frame(&mut buf)
         .map_err(|_| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
     if info.bit_depth != png::BitDepth::Eight || info.color_type != png::ColorType::Rgba {
-        return Err(Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"));
+        return Err(Fault::new(
+            "MAKO-PACK-0010",
+            "The chibi PNG must use 8-bit RGBA pixels",
+        ));
     }
-    let mut pixmap = Pixmap::new(info.width, info.height)
-        .ok_or_else(|| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
+    let mut pixmap = Pixmap::new(info.width, info.height).ok_or_else(image_allocation_error)?;
     let data = &buf[..info.buffer_size()];
     let (src_chunks, _) = data.as_chunks::<4>();
     for (src, dst) in src_chunks.iter().zip(pixmap.pixels_mut()) {
@@ -1192,6 +1194,13 @@ fn decode(bytes: &[u8]) -> Result<Pixmap, Fault> {
             .unwrap_or(PremultipliedColorU8::from_rgba(0, 0, 0, 0).unwrap());
     }
     Ok(pixmap)
+}
+
+fn image_allocation_error() -> Fault {
+    Fault::new(
+        "MAKO-PACK-0011",
+        "Could not allocate an image for the chibi PNG",
+    )
 }
 
 pub(crate) fn crop(pixmap: Pixmap) -> Result<Sprite, Fault> {
@@ -1220,8 +1229,7 @@ pub(crate) fn crop(pixmap: Pixmap) -> Result<Sprite, Fault> {
         });
     }
     if ink.is_empty() {
-        let image = Pixmap::new(1, 1)
-            .ok_or_else(|| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
+        let image = Pixmap::new(1, 1).ok_or_else(image_allocation_error)?;
         return Ok(Sprite {
             image: Arc::new(image),
             x: 0.0,
@@ -1231,8 +1239,7 @@ pub(crate) fn crop(pixmap: Pixmap) -> Result<Sprite, Fault> {
     }
     let piece_w = max_x - min_x + 1;
     let piece_h = max_y - min_y + 1;
-    let mut image = Pixmap::new(piece_w, piece_h)
-        .ok_or_else(|| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
+    let mut image = Pixmap::new(piece_w, piece_h).ok_or_else(image_allocation_error)?;
     for y in 0..piece_h {
         for x in 0..piece_w {
             image.pixels_mut()[(y * piece_w + x) as usize] =

@@ -40,7 +40,7 @@ struct OverlayWindow {
 pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) -> Result<(), Fault> {
     let (conn, screen_number) = x11rb::connect(None).map_err(|error| {
         Fault::new(
-            "MAKO-X11-0001",
+            "MAKO-X11-0004",
             format!("Could not connect to X11: {error}"),
         )
     })?;

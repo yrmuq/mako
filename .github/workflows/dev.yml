@@ -4,15 +4,14 @@ on:
   push:
     branches: [dev]
   workflow_dispatch:
-    inputs:
-      include_flatpak:
-        description: Include an x86_64 Flatpak test bundle (unsupported)
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       source:
-        description: Exact dev SHA after the stable version was merged back
+        description: Exact synchronized dev SHA
+        type: string
+        required: true
+      before:
+        description: Dev SHA before synchronization
         type: string
         required: true
 
@@ -20,16 +19,31 @@ permissions:
   contents: read
 
 jobs:
-  scan:
-    if: github.ref == 'refs/heads/dev' && inputs.source == ''
-    uses: ./.github/workflows/trivy.yml
-    with:
-      source: ${{ github.sha }}
-
+  changes:
+    runs-on: ubuntu-26.04
+    outputs:
+      program: ${{ steps.files.outputs.program }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: files
+        env:
+          BEFORE: ${{ inputs.before || github.event.before }}
+          SOURCE: ${{ inputs.source || github.sha }}
+        run: python3 packaging/ci/changes.py "$BEFORE" "$SOURCE"
+      - name: Validate non-program changes
+        if: steps.files.outputs.program == 'false'
+        run: |
+          yq eval --exit-status '.' .github/dependabot.yml .github/workflows/*.yml .github/actions/build/action.yml >/dev/null
+          sh packaging/check.sh --light
   appimage:
-    if: github.ref == 'refs/heads/dev' || inputs.source != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    needs: changes
+    if: needs.changes.outputs.program == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
     concurrency:
       group: mako-development-build
       cancel-in-progress: true
@@ -40,14 +54,6 @@ jobs:
         with:
           ref: ${{ inputs.source || github.sha }}
           persist-credentials: false
-      - name: Check requested formats
-        env:
-          INCLUDE_FLATPAK: ${{ inputs.include_flatpak }}
-        run: |
-          if [ "$INCLUDE_FLATPAK" = true ]; then
-            echo "MAKO-CI-0001: Flatpak packaging is unavailable" >&2
-            exit 1
-          fi
       - uses: ./.github/actions/build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -55,20 +61,18 @@ jobs:
           path: |
             dist/mako-x86_64.AppImage
             dist/mako-x86_64.AppImage.sha256
-            dist/screenshot.webp
           if-no-files-found: error
           retention-days: 7
 
   publish:
     needs: appimage
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
       group: mako-distribution-upload
       queue: max
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

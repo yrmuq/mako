@@ -13,8 +13,6 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-import waivers
-
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 
@@ -64,7 +62,7 @@ def suppressed(folder, sha, raw):
     for key in inventory - remaining:
         target, _, advisory, _, _, path, purl = key
         matching = [entry for entry in entries if entry["id"] == advisory
-                    and date.fromisoformat(entry["expired_at"]) > waivers.scan_day()
+                    and str(entry["expired_at"])[:10] >= date.today().isoformat()
                     and (not entry.get("paths") or {target, path}.intersection(entry["paths"]))
                     and (not entry.get("purls") or any(purl == scope or purl.startswith(scope + "@")
                                                        for scope in entry["purls"]))]
@@ -102,11 +100,12 @@ def fixed_version(platform, issue):
     if not match:
         return None
     old = tuple(map(int, match[0].split(".")))
+    candidates = []
     for segment in issue.get("FixedVersion", "").split(","):
         target = re.fullmatch(r"\s*(?:>=\s*)?(\d+\.\d+\.\d+)\s*", segment)
         if target and tuple(map(int, target[1].split("."))) > old and published(name, target[1]):
-            return target[1]
-    return None
+            candidates.append(target[1])
+    return min(candidates, key=lambda version: tuple(map(int, version.split("."))), default=None)
 
 
 def report(folder, sha, release):
@@ -191,9 +190,11 @@ def offered_locks():
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not repo:
         return
-    endpoint = f"repos/{repo}/pulls?state=open&base=deps&per_page=100"
-    pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", endpoint]))
-    for pr in (pr for page in pages for pr in page):
+    endpoint = f"repos/{repo}/pulls?state=open&base=main&per_page=100"
+    records = subprocess.check_output(["gh", "api", "--paginate", endpoint, "--jq", ".[] | @json"],
+                                      text=True)
+    for line in records.splitlines():
+        pr = json.loads(line)
         head = pr["head"]
         if pr["draft"] or not head["repo"] or head["repo"]["full_name"] != repo:
             continue
@@ -240,7 +241,7 @@ def resolve_one(manifest, lock, name, installed, fixed):
     return lock.read_bytes() != old_lock
 
 
-def propose(folder, sha, advisories):
+def propose(folder, sha, advisories, *, major_only):
     manifest, lock = Path("Cargo.toml"), Path("Cargo.lock")
     raw = scan_results(folder, sha)
     skipped = suppressed(folder, sha, raw)
@@ -250,7 +251,7 @@ def propose(folder, sha, advisories):
             continue
         package, installed, advisory = (item[key] for key in
                                         ("PkgName", "InstalledVersion", "VulnerabilityID"))
-        if not waivers.ADVISORY.fullmatch(advisory) or not VERSION.fullmatch(installed):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{1,63}", advisory) or not VERSION.fullmatch(installed):
             continue
         fixed = fixed_version(platform, item)
         if fixed:
@@ -259,6 +260,8 @@ def propose(folder, sha, advisories):
     existing = list(offered_locks()) if by_package else []
     for (name, installed), issues in by_package.items():
         fixed = max(issues.values(), key=lambda value: tuple(map(int, value.split("."))))
+        if (fixed.split(".")[0] != installed.split(".")[0]) != major_only:
+            continue
         offer = next((pr for pr, packages in existing
                       if covers_fix(packages, name, installed, fixed)), None)
         if offer is not None:
@@ -272,15 +275,6 @@ def propose(folder, sha, advisories):
     Path(advisories).write_text(json.dumps(updated))
 
 
-def clean_waivers(folder, sha, path):
-    path = Path(path)
-    entries = waivers.read(path)
-    present = {issue["VulnerabilityID"] for _, issue in findings(folder, sha)}
-    retained = waivers.retain(entries, present)
-    if retained != entries:
-        waivers.write(path, retained)
-
-
 def confirm(folder, sha, records):
     expected = {(x["package"], x["advisory"]) for x in records}
     present = {(x["PkgName"], x["VulnerabilityID"]) for _, x in findings(folder, sha)}
@@ -292,4 +286,5 @@ def confirm(folder, sha, records):
 if __name__ == "__main__":
     command, folder, sha, option = sys.argv[1:]
     {"report": lambda f, s, flag: report(f, s, flag == "true"),
-     "propose": propose, "clean-waivers": clean_waivers}[command](folder, sha, option)
+     "propose": lambda f, s, option: propose(f, s, option, major_only=False),
+     "propose-major": lambda f, s, option: propose(f, s, option, major_only=True)}[command](folder, sha, option)

@@ -5,6 +5,7 @@ set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
 PACK="$ROOT/packaging/appimage"
+. "$PACK/host-libraries.sh"
 APPDIR="$PACK/build/AppDir"
 CACHE="$PACK/build/cache"
 DIST="$ROOT/dist"
@@ -13,7 +14,7 @@ mkdir -p "$CACHE" "$DIST"
 ARCH=$(uname -m)
 case "$ARCH" in
     x86_64) ;;
-    *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+    *) echo "MAKO-CI-0042: Unsupported AppImage architecture: $ARCH" >&2; exit 1 ;;
 esac
 TOOL="$CACHE/appimagetool-x86_64.AppImage"
 TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
@@ -46,18 +47,12 @@ cp "$ROOT/ui/icons/COPYING" "$APPDIR/usr/share/doc/mako/Breeze-LICENSE.txt"
 ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do
     [ -f "$lib" ] || continue
     base=$(basename "$lib")
-    case "$base" in
-        libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libutil.so*|ld-linux*) continue ;;
-        libgcc_s.so*|libstdc++.so*) continue ;;
-        libfontconfig.so*|libfreetype.so*|libexpat.so*|libz.so*|libbz2.so*|libpng16.so*|libbrotli*.so*) continue ;;
-        libwayland-*.so*|libxkbcommon*.so*) continue ;;
-        libGL*.so*|libOpenGL.so*|libEGL*.so*|libglapi.so*|libdrm.so*|libgbm.so*) continue ;;
-    esac
+    if host_library "$base"; then continue; fi
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 done
 
-# Winit loads the XKB X11 module at runtime, so it is absent from the binary's ldd output.
-for library in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+# Winit loads X11 toolkit extensions at runtime, outside the binary's ldd inventory.
+for library in libxkbcommon-x11.so.0 libxcb-xkb.so.1 libXcursor.so.1 libXfixes.so.3 libXi.so.6 libXrender.so.1; do
     if [ -n "${MAKO_X11_BUNDLE:-}" ]; then
         source="$MAKO_X11_BUNDLE/lib/x86_64-linux-gnu/$library"
     else
@@ -69,7 +64,7 @@ for library in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
     fi
     cp -L "$source" "$APPDIR/usr/lib/$library"
 done
-for package in libxkbcommon-x11-0 libxcb-xkb1; do
+for package in libxkbcommon-x11-0 libxcb-xkb1 libxcursor1 libxfixes3 libxi6 libxrender1; do
     copyright="${MAKO_X11_BUNDLE:-/usr}/share/doc/$package/copyright"
     if [ -r "$copyright" ]; then
         cp "$copyright" "$APPDIR/usr/share/doc/mako/$package-LICENSE.txt"

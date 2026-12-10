@@ -30,5 +30,5 @@
 - `src/x11_input.rs` — EWMH/RandR fullscreen detection and X Shape input regions.
 - `packaging/appimage/` — `x86_64` AppImage packaging, update metadata and native session checks.
 - `packaging/draft.sh` — updates the untagged-version `dev` draft after a dev build.
-- `packaging/ci/` and `.github/workflows/` — release versions and channels, the dependency queue, and Trivy reporting.
-- `.github/workflows/trivy.yml` — read-only Trivy scans and the exact-commit release gate. `trivy-scheduled.yml` scans `deps` and proposes dependency fixes and waiver cleanup.
+- `packaging/ci/` and `.github/workflows/` — change classification, feature and weekly stable releases, the dependency queue, and branch synchronization.
+- `.github/workflows/trivy.yml` — read-only Trivy scans and the exact-commit release gate. `trivy-scheduled.yml` scans `main` and proposes dependency fixes and waiver cleanup.

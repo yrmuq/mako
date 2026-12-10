@@ -2,7 +2,6 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: "/"
-    target-branch: deps
     schedule:
       interval: cron
       cronjob: "0 9 * * 5"
@@ -12,7 +11,6 @@ updates:
         patterns: ["*"]
   - package-ecosystem: github-actions
     directory: "/"
-    target-branch: deps
     schedule:
       interval: cron
       cronjob: "0 9 * * 5"

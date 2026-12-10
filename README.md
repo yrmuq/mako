@@ -12,7 +12,7 @@
 
 ---
 
-`mako` is a desktop pet for KDE Plasma. Bear girl walks along the bottom edge of the screen in a three-quarter view. It is a native Wayland client on a Wayland session and a native X11 client on an X11 session, without using XWayland as a fallback. Each frame is drawn from separate parts on one skeleton, not from a sprite sheet.
+`mako` is a desktop pet for KDE Plasma with animated characters that interact with the desktop and each other. It uses Rust and Slint for its tray controls and preferences, and runs natively on Wayland and X11. Each frame is drawn from separate parts on a skeleton.
 
 <p align="center">
   <img src="assets/screenshot.webp" alt="screenshot" width="59%">
@@ -108,13 +108,13 @@ Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$X
 
 ### Release Scheme
 
-Stable releases use `X.Y.0`. The dependency pipeline uses `X.Y.Z` with `Z > 0` for prereleases built from the Friday 20:00 Moscow snapshot of `deps` when it has received changes. For downloads, see the [latest stable release](https://github.com/yrmuq/mako/releases/latest) and [all releases](https://github.com/yrmuq/mako/releases). The development `AppImage` is available in the unpublished `dev` draft.
+`X.Y.0` releases come from feature development. Weekly `X.Y.Z` releases with `Z > 0` contain automated dependency and security patches when program changes are ready. See the [latest stable release](https://github.com/yrmuq/mako/releases/latest) and [all releases](https://github.com/yrmuq/mako/releases). The development `AppImage` is available in the unpublished `dev` draft.
 
 ### AppImage
 
-Requires `x86_64` Linux with glibc 2.39 or newer and KDE Plasma. A native Wayland session needs `zwlr_layer_shell_v1`, which KWin 6.7 provides.
+Download the `x86_64` AppImage from the [latest stable release](https://github.com/yrmuq/mako/releases/latest) or [release archive](https://github.com/yrmuq/mako/releases). It requires Linux with glibc and KDE Plasma. A native Wayland session needs `zwlr_layer_shell_v1`, which KWin 6.7 provides. Current builds are tested on Ubuntu 26.04 and Fedora 45.
 
-Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). Its embedded update metadata points to a `.zsync` control file. Stable installations follow stable releases. Prerelease installations follow the highest published version and move to the stable channel when a higher stable release arrives. The development draft has no update channel.
+Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). Its embedded update metadata points to the release's `.zsync` file for stable updates. Development drafts have no update channel.
 
 ### Flatpak
 

@@ -587,8 +587,10 @@ mod tests {
         for _ in 0..60 {
             sky.tick(&mut [], &mut world, frame(0.04));
         }
-        let start = sky.star.expect("landed");
         assert!(world.star().is_some());
+        world.set_star(Some(0.25));
+        sky.tick(&mut [], &mut world, frame(0.0));
+        let start = sky.star.expect("landed");
         let now = Instant::now();
         assert!(sky.press(start, now));
         let end = Point::from_xy(615.0, start.y);

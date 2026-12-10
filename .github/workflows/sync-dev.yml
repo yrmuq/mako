@@ -1,0 +1,35 @@
+name: Sync main into dev
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    concurrency:
+      group: mako-sync-dev
+      queue: max
+    outputs:
+      before: ${{ steps.sync.outputs.before }}
+      source: ${{ steps.sync.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+      - id: sync
+        run: sh packaging/ci/sync-branch.sh
+  verify:
+    needs: sync
+    if: needs.sync.outputs.source != ''
+    uses: ./.github/workflows/dev.yml
+    permissions:
+      contents: write
+    with:
+      source: ${{ needs.sync.outputs.source }}
+      before: ${{ needs.sync.outputs.before }}
