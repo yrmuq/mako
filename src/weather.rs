@@ -51,21 +51,20 @@ impl Location {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub enum Status {
     #[default]
     Idle,
     Searching,
     NoMatches,
-    SearchFailed,
     Loading,
     Ready,
-    WeatherFailed,
+    Failed(Fault),
 }
 
 enum Update {
-    Search(u64, Result<Vec<Location>, ()>),
-    Forecast(u64, Result<Kind, ()>),
+    Search(u64, Result<Vec<Location>, Fault>),
+    Forecast(u64, Result<Kind, Fault>),
 }
 
 pub struct Weather {
@@ -179,11 +178,11 @@ impl Weather {
         &self.matches
     }
 
-    pub fn status(&self) -> Status {
+    pub fn status(&self) -> &Status {
         if self.editing {
-            self.search_status
+            &self.search_status
         } else {
-            self.forecast_status
+            &self.forecast_status
         }
     }
 
@@ -207,9 +206,9 @@ impl Weather {
                                 };
                                 self.matches = matches;
                             }
-                            Err(()) => {
-                                eprintln!("MAKO-WEATHER-0001: Could not load city suggestions from Open-Meteo");
-                                self.search_status = Status::SearchFailed;
+                            Err(error) => {
+                                eprintln!("{error}");
+                                self.search_status = Status::Failed(error);
                             }
                         }
                         changed = true;
@@ -224,9 +223,9 @@ impl Weather {
                                 self.kind = kind;
                                 self.forecast_status = Status::Ready;
                             }
-                            Err(()) => {
-                                eprintln!("MAKO-WEATHER-0002: Could not load current precipitation from Open-Meteo");
-                                self.forecast_status = Status::WeatherFailed;
+                            Err(error) => {
+                                eprintln!("{error}");
+                                self.forecast_status = Status::Failed(error);
                                 self.kind = Kind::Dry;
                             }
                         }
@@ -277,7 +276,7 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-fn search(query: &str, language: &str) -> Result<Vec<Location>, ()> {
+fn search(query: &str, language: &str) -> Result<Vec<Location>, Fault> {
     let (city, country) = query
         .split_once(',')
         .map_or((query, ""), |(city, country)| (city.trim(), country.trim()));
@@ -313,16 +312,26 @@ fn search(query: &str, language: &str) -> Result<Vec<Location>, ()> {
     }
     let body = request
         .call()
-        .map_err(|_| ())?
+        .map_err(|error| {
+            Fault::new(
+                "MAKO-WEATHER-0001",
+                format!("Open-Meteo city request failed: {error}"),
+            )
+        })?
         .body_mut()
         .with_config()
         .limit(96 * 1024)
         .read_to_string()
-        .map_err(|_| ())?;
+        .map_err(|error| {
+            Fault::new(
+                "MAKO-WEATHER-0003",
+                format!("Could not read the Open-Meteo city response: {error}"),
+            )
+        })?;
     parse_locations(&body, if country_code { "" } else { country })
 }
 
-fn parse_locations(body: &str, qualifier: &str) -> Result<Vec<Location>, ()> {
+fn parse_locations(body: &str, qualifier: &str) -> Result<Vec<Location>, Fault> {
     #[derive(Deserialize)]
     struct Match {
         #[serde(flatten)]
@@ -333,7 +342,12 @@ fn parse_locations(body: &str, qualifier: &str) -> Result<Vec<Location>, ()> {
         #[serde(default)]
         results: Vec<Match>,
     }
-    let suggestions: Places = serde_json::from_str(body).map_err(|_| ())?;
+    let suggestions: Places = serde_json::from_str(body).map_err(|error| {
+        Fault::new(
+            "MAKO-WEATHER-0004",
+            format!("Invalid Open-Meteo city response: {error}"),
+        )
+    })?;
     let qualifier = qualifier.to_lowercase();
     let qualifier = qualifier.strip_prefix("the ").unwrap_or(&qualifier);
     let matches = |text: &str| {
@@ -372,7 +386,7 @@ impl Current {
     }
 }
 
-fn forecast(place: &Location) -> Result<Kind, ()> {
+fn forecast(place: &Location) -> Result<Kind, Fault> {
     #[derive(Deserialize)]
     struct Conditions {
         current: Current,
@@ -384,13 +398,28 @@ fn forecast(place: &Location) -> Result<Kind, ()> {
         .query("current", "rain,showers,snowfall")
         .header("User-Agent", concat!("mako/", env!("CARGO_PKG_VERSION")))
         .call()
-        .map_err(|_| ())?
+        .map_err(|error| {
+            Fault::new(
+                "MAKO-WEATHER-0002",
+                format!("Open-Meteo precipitation request failed: {error}"),
+            )
+        })?
         .body_mut()
         .with_config()
         .limit(32 * 1024)
         .read_to_string()
-        .map_err(|_| ())?;
-    let conditions: Conditions = serde_json::from_str(&body).map_err(|_| ())?;
+        .map_err(|error| {
+            Fault::new(
+                "MAKO-WEATHER-0005",
+                format!("Could not read the Open-Meteo precipitation response: {error}"),
+            )
+        })?;
+    let conditions: Conditions = serde_json::from_str(&body).map_err(|error| {
+        Fault::new(
+            "MAKO-WEATHER-0006",
+            format!("Invalid Open-Meteo precipitation response: {error}"),
+        )
+    })?;
     Ok(conditions.current.kind())
 }
 

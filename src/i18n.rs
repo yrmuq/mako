@@ -49,6 +49,39 @@ impl Catalog {
             .filter(|text| !text.is_empty())
             .unwrap_or("")
     }
+
+    pub fn fault(&self, error: &crate::Fault) -> String {
+        let id = match error.code {
+            "MAKO-IMPORT-0001" => 83,
+            "MAKO-IMPORT-0002" => 84,
+            "MAKO-IMPORT-0003" => 85,
+            "MAKO-IMPORT-0004" => 86,
+            "MAKO-IMPORT-0005" => 87,
+            "MAKO-PACK-0001" => 88,
+            "MAKO-PACK-0002" => 89,
+            "MAKO-PACK-0003" => 90,
+            "MAKO-PACK-0004" => 91,
+            "MAKO-PACK-0005" => 92,
+            "MAKO-PACK-0006" => 93,
+            "MAKO-PACK-0007" => 94,
+            "MAKO-PACK-0008" => 95,
+            "MAKO-PACK-0009" => 96,
+            "MAKO-PACK-0010" => 97,
+            "MAKO-PACK-0011" => 98,
+            "MAKO-UPDATE-0001" => 99,
+            "MAKO-UPDATE-0002" => 100,
+            "MAKO-UPDATE-0003" => 101,
+            "MAKO-UPDATE-0004" => 102,
+            "MAKO-WEATHER-0001" => 103,
+            "MAKO-WEATHER-0002" => 104,
+            "MAKO-WEATHER-0003" => 105,
+            "MAKO-WEATHER-0004" => 106,
+            "MAKO-WEATHER-0005" => 107,
+            "MAKO-WEATHER-0006" => 108,
+            _ => return error.to_string(),
+        };
+        format!("{} · {}", error.code, self.text(id))
+    }
 }
 
 pub fn system_code() -> &'static str {
@@ -199,6 +232,16 @@ mod tests {
         let external = "9 = Quit =\n";
         let merged = merge(parse(ENGLISH), parse(external));
         assert_eq!(merged.text(ID_QUIT), "Quit");
+    }
+
+    #[test]
+    fn fault_keeps_the_code_and_uses_the_selected_catalog() {
+        let catalog = merge(parse(ENGLISH), parse(RUSSIAN));
+        let fault = crate::Fault::new("MAKO-IMPORT-0002", "technical details");
+        assert_eq!(
+            catalog.fault(&fault),
+            "MAKO-IMPORT-0002 · Выбранный ZIP-архив превышает допустимый размер."
+        );
     }
 
     #[test]

@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 60
     env:
       MAKO_CHANNEL: stable
-      MAKO_ASSET_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.reserve.outputs.tag }}/mako-x86_64.AppImage
+      MAKO_ASSET_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.reserve.outputs.tag }}/Mako-x86_64.AppImage
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,7 +70,8 @@ jobs:
         with:
           name: weekly-packages
           path: |
-            dist/mako-x86_64.AppImage*
+            dist/Mako-x86_64.AppImage
+            dist/Mako-x86_64.AppImage.zsync
             dist/mako-flatpak-repository.tar
           if-no-files-found: error
   publish:

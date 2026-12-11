@@ -3,7 +3,7 @@ set -eu
 export APPIMAGE_EXTRACT_AND_RUN=1
 ARCH=$(uname -m)
 . packaging/appimage/channel.sh
-image=mako-$ARCH.AppImage
+image=Mako-$ARCH.AppImage
 for lib in libxkbcommon-x11.so.0 libxcb-xkb.so.1 libXcursor.so.1 libXfixes.so.3 libXi.so.6 libXrender.so.1; do
     test -f "packaging/appimage/build/AppDir/usr/lib/$lib"
 done
@@ -19,7 +19,6 @@ done <<FILES
 $files
 FILES
 "dist/$image" --help
-(cd dist && sha256sum -c "$image.sha256")
 if [ "$channel" = draft ]; then
     actual=$(env -u APPIMAGE_EXTRACT_AND_RUN "dist/$image" --appimage-updateinformation || true)
     test ! -e "dist/$image.zsync"

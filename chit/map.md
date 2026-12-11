@@ -1,7 +1,7 @@
 # Map
 
 - `src/sim.rs` — pet activity, floor and screen edges. No display code.
-- `src/pack.rs` — built-in packs, ZIP import and removal, and the archive format (`heart`, `body`, `anima`, `creature`, `pocket`). Bear girl supplies the fallback skeleton and animations.
+- `src/pack.rs` and `resources/` — built-in packs and their artwork, ZIP import and removal, and the archive format (`heart`, `body`, `anima`, `creature`, `pocket`). Bear girl supplies the fallback skeleton and animations.
 - `src/draw.rs` — draws the skeleton, builds face thumbnails and picks body parts using their rendered transforms.
 - `src/props.rs` — ceiling exit artwork and snow object artwork.
 - `src/season.rs` — local and preview dates, seasons, autumn rain scheduling and precipitation drawing.

@@ -46,7 +46,9 @@ jobs:
           sh packaging/check.sh --light
   appimage:
     needs: changes
-    if: needs.changes.outputs.program == 'true'
+    if: >-
+      (inputs.source != '' || github.ref == 'refs/heads/dev') && needs.changes.outputs.program == 'true' &&
+      (github.event_name != 'workflow_dispatch' || inputs.include_flatpak == true)
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     concurrency:
@@ -63,9 +65,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: development-appimage
-          path: |
-            dist/mako-x86_64.AppImage
-            dist/mako-x86_64.AppImage.sha256
+          path: dist/Mako-x86_64.AppImage
           if-no-files-found: error
           retention-days: 7
   flatpak:
@@ -91,11 +91,11 @@ jobs:
           flatpak build-commit-from --src-repo="$source" --src-ref="app/$app/x86_64/stable" \
             "$repository" "app/$app/x86_64/dev"
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-            "$repository" "dist/$app-x86_64.flatpak" "$app" dev
+            "$repository" "dist/Mako-x86_64.flatpak" "$app" dev
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: development-flatpak
-          path: dist/io.github.yrmuq.mako-x86_64.flatpak
+          path: dist/Mako-x86_64.flatpak
           if-no-files-found: error
           retention-days: 7
 

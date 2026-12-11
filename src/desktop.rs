@@ -34,7 +34,7 @@ thread_local! {
 
 const POPUP: &str = "mako-popup";
 const POPUP_DURATION: Duration = Duration::from_millis(180);
-const ICON: &[u8] = include_bytes!("../assets/icon.png");
+const ICON: &[u8] = include_bytes!("../resources/icon.png");
 static TERMINATING: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn request_shutdown(_signal: libc::c_int) {
@@ -89,7 +89,7 @@ enum Action {
     Date(i32, i32, i32),
     Logo,
     Check,
-    Updated(Result<Option<String>, ()>),
+    Updated(Result<Option<String>, Fault>),
     Link(String),
     HostFinished(Result<(), Fault>),
 }
@@ -236,7 +236,7 @@ struct Desktop {
     taps: LogoTaps,
     updating: Status,
     importing: bool,
-    import_result: Option<u32>,
+    import_result: Option<Result<u32, Fault>>,
     save_at: Option<Instant>,
     fault: Option<Fault>,
 }
@@ -388,12 +388,12 @@ impl Desktop {
                 match result {
                     Some(Ok(pack)) => {
                         self.entries.push(Entry::new(pack));
-                        self.import_result = Some(41);
+                        self.import_result = Some(Ok(41));
                         self.refresh_rows();
                     }
                     Some(Err(error)) => {
                         eprintln!("{error}");
-                        self.import_result = Some(42);
+                        self.import_result = Some(Err(error));
                     }
                     None => {}
                 }
@@ -413,12 +413,12 @@ impl Desktop {
                             self.config.chibi = pack::BUILTIN_ID.to_owned();
                         }
                         self.save();
-                        self.import_result = Some(62);
+                        self.import_result = Some(Ok(62));
                         self.refresh_rows();
                     }
                     Err(error) => {
                         eprintln!("{error}");
-                        self.import_result = Some(63);
+                        self.import_result = Some(Err(error));
                     }
                 }
                 self.refresh_status();
@@ -557,7 +557,10 @@ impl Desktop {
                 self.updating = match result {
                     Ok(Some(version)) => Status::Available(version),
                     Ok(None) => Status::Current,
-                    Err(()) => Status::Failed,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        Status::Failed(error)
+                    }
                 };
                 self.refresh_status();
             }
@@ -947,16 +950,15 @@ impl Desktop {
         ));
         let status = self.weather.status();
         let text = match status {
-            weather::Status::Idle => "",
-            weather::Status::Searching => self.catalog.text(74),
-            weather::Status::NoMatches => self.catalog.text(75),
-            weather::Status::SearchFailed => self.catalog.text(76),
-            weather::Status::Loading => self.catalog.text(77),
-            weather::Status::Ready => self.catalog.text(78),
-            weather::Status::WeatherFailed => self.catalog.text(79),
+            weather::Status::Idle => String::new(),
+            weather::Status::Searching => self.catalog.text(74).into(),
+            weather::Status::NoMatches => self.catalog.text(75).into(),
+            weather::Status::Loading => self.catalog.text(77).into(),
+            weather::Status::Ready => self.catalog.text(78).into(),
+            weather::Status::Failed(error) => self.catalog.fault(error),
         };
         window.set_weather_status(text.into());
-        window.set_weather_ready(status == weather::Status::Ready);
+        window.set_weather_ready(matches!(status, weather::Status::Ready));
     }
 
     fn translations(&self) -> ModelRc<SharedString> {
@@ -982,19 +984,19 @@ impl Desktop {
             Status::Idle => String::new(),
             Status::Checking => self.catalog.text(36).into(),
             Status::Current => self.catalog.text(37).into(),
-            Status::Failed => self.catalog.text(38).into(),
+            Status::Failed(error) => self.catalog.fault(error),
             Status::Available(version) => format!("{} {version}", self.catalog.text(39)),
         };
         window.set_update_status(status.into());
         window.set_update_available(matches!(self.updating, Status::Available(_)));
         window.set_checking(!self.updating.can_check());
         window.set_importing(self.importing);
-        window.set_status(
-            self.import_result
-                .map(|id| self.catalog.text(id))
-                .unwrap_or("")
-                .into(),
-        );
+        let message = match &self.import_result {
+            Some(Ok(id)) => self.catalog.text(*id).to_owned(),
+            Some(Err(error)) => self.catalog.fault(error),
+            None => String::new(),
+        };
+        window.set_status(message.into());
     }
 }
 

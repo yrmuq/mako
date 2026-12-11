@@ -63,6 +63,7 @@
 | `MAKO-CI-0061` | The Flatpak update did not advance the installed commit on its existing remote. |
 | `MAKO-CI-0062` | The Flatpak update did not preserve the installed preferences. |
 | `MAKO-CI-0063` | The Flatpak tray did not register with the watcher in both native sessions. |
+| `MAKO-CI-0064` | The standalone Flatpak did not install the expected signed commit. |
 | `MAKO-IMPORT-0001` | The selected ZIP could not be opened or read. |
 | `MAKO-IMPORT-0002` | The selected ZIP exceeds the archive size limit. |
 | `MAKO-IMPORT-0003` | The custom ZIP could not be installed. |
@@ -89,8 +90,16 @@
 | `MAKO-UI-0006` | The graceful shutdown signal handler could not be registered. |
 | `MAKO-UI-0007` | The settings window could not be opened. |
 | `MAKO-UI-0008` | The Slint event loop failed. |
-| `MAKO-WEATHER-0001` | City suggestions could not be loaded from Open-Meteo. |
-| `MAKO-WEATHER-0002` | Current precipitation could not be loaded from Open-Meteo. |
+| `MAKO-UPDATE-0001` | The request for the latest GitHub release failed. |
+| `MAKO-UPDATE-0002` | Could not read the GitHub release response. |
+| `MAKO-UPDATE-0003` | GitHub returned an invalid release response. |
+| `MAKO-UPDATE-0004` | GitHub did not return valid stable release metadata. |
+| `MAKO-WEATHER-0001` | The Open-Meteo city request failed. |
+| `MAKO-WEATHER-0002` | The Open-Meteo precipitation request failed. |
+| `MAKO-WEATHER-0003` | Could not read the Open-Meteo city response. |
+| `MAKO-WEATHER-0004` | Open-Meteo returned invalid city data. |
+| `MAKO-WEATHER-0005` | Could not read the Open-Meteo precipitation response. |
+| `MAKO-WEATHER-0006` | Open-Meteo returned invalid precipitation data. |
 | `MAKO-WL-0001` | The Wayland display could not be connected. |
 | `MAKO-WL-0002` | The compositor does not provide the native Wayland layer shell. |
 | `MAKO-WL-0003` | The Wayland pointer input region could not be created. |

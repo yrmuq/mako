@@ -1,6 +1,7 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::Fault;
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ pub enum Status {
     Checking,
     Current,
     Available(String),
-    Failed,
+    Failed(Fault),
 }
 
 impl Status {
@@ -45,7 +46,7 @@ fn available(release: Release, current: &str) -> Result<Option<String>, ()> {
     Ok((latest > current).then_some(release.tag_name))
 }
 
-pub fn check() -> Result<Option<String>, ()> {
+pub fn check() -> Result<Option<String>, Fault> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .tls_config(
@@ -60,14 +61,35 @@ pub fn check() -> Result<Option<String>, ()> {
         .header("User-Agent", concat!("mako/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|_| ())?
+        .map_err(|error| {
+            Fault::new(
+                "MAKO-UPDATE-0001",
+                format!("GitHub release request failed: {error}"),
+            )
+        })?
         .body_mut()
         .read_to_string()
-        .map_err(|_| ())?;
+        .map_err(|error| {
+            Fault::new(
+                "MAKO-UPDATE-0002",
+                format!("Could not read the GitHub release response: {error}"),
+            )
+        })?;
     available(
-        serde_json::from_str(&body).map_err(|_| ())?,
+        serde_json::from_str(&body).map_err(|error| {
+            Fault::new(
+                "MAKO-UPDATE-0003",
+                format!("Invalid GitHub release response: {error}"),
+            )
+        })?,
         env!("CARGO_PKG_VERSION"),
     )
+    .map_err(|()| {
+        Fault::new(
+            "MAKO-UPDATE-0004",
+            "GitHub did not return valid stable release metadata",
+        )
+    })
 }
 
 fn allowed_link(url: &str) -> bool {
