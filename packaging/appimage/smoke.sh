@@ -55,15 +55,30 @@ verify_x11_ui() {
     done
     grep -Fq 'Width: 420' <<< "$geometry" && grep -Fq 'Height: 300' <<< "$geometry" || return 1
     for _ in {1..40}; do
-        import -silent -window "$settings" "$scratch/settings.png"
-        pixel=$(convert "$scratch/settings.png" -depth 8 -format '%[hex:p{4,70}]' info:)
-        if [[ "${pixel^^}" == 0C1722* ]]; then
+        pixel=$(/usr/bin/python3 - "$settings" <<'PY'
+import sys
+from Xlib import X, display, error
+
+connection = display.Display()
+window = connection.create_resource_object("window", int(sys.argv[1], 16))
+try:
+    if window.get_attributes().map_state != X.IsViewable:
+        sys.exit(0)
+    sample = window.get_image(4, 70, 1, 1, X.ZPixmap, 0xffffffff).data
+except error.BadMatch:
+    sys.exit(0)
+order = "little" if connection.display.info.image_byte_order == X.LSBFirst else "big"
+print(f"{int.from_bytes(sample, order) & 0xffffff:06x}")
+PY
+        )
+        if [[ "$pixel" == 0c1722 ]]; then
             echo 'Verified resizable settings and host KDE colors in X11'
             return 0
         fi
         sleep .1
     done
     echo "MAKO-CI-0065: Settings used unexpected KDE background pixel $pixel" >&2
+    cat "$scratch/app.log" >&2
     return 1
 }
 
