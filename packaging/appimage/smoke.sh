@@ -55,7 +55,8 @@ verify_x11_ui() {
     done
     grep -Fq 'Width: 420' <<< "$geometry" && grep -Fq 'Height: 300' <<< "$geometry" || return 1
     for _ in {1..40}; do
-        pixel=$(import -window "$settings" -format '%[hex:p{4,70}]' info:)
+        import -silent -window "$settings" "$scratch/settings.png"
+        pixel=$(convert "$scratch/settings.png" -depth 8 -format '%[hex:p{4,70}]' info:)
         if [[ "${pixel^^}" == 0C1722* ]]; then
             echo 'Verified resizable settings and host KDE colors in X11'
             return 0
