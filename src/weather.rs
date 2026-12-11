@@ -4,6 +4,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+use crate::Fault;
 use serde::{Deserialize, Serialize};
 
 const SEARCH_DELAY: Duration = Duration::from_millis(400);
@@ -472,6 +473,6 @@ mod tests {
         tx.send(Update::Forecast(old, Ok(Kind::Rain))).unwrap();
         assert!(!state.tick(|| "en".into()));
         assert_eq!(state.kind(), Kind::Dry);
-        assert_eq!(state.status(), Status::Idle);
+        assert!(matches!(state.status(), Status::Idle));
     }
 }
