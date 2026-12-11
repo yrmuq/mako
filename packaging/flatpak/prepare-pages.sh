@@ -25,28 +25,18 @@ site="$RUNNER_TEMP/flatpak-site"
 repository="$site/flatpak"
 mkdir -p "$site" "$work/export"
 ostree --repo="$repository" init --mode=archive
-status=$(curl --silent --show-error --retry 3 --max-time 30 --output /dev/null \
-    --write-out '%{http_code}' "${url}summary")
-case "$status" in
-    200)
-        restore_flatpak "$repository" "$work/key.gpg" "$url"
-        ;;
-    404)
-        prior=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '.[] | select(.draft == false and .prerelease == false) | .assets[] | select(.name == "io.github.yrmuq.mako.flatpakref") | .name')
-        if [[ -n "$prior" ]]; then
-            echo 'MAKO-CI-0057: Previously published Flatpak repository is missing' >&2
-            exit 1
-        fi
-        ;;
-    *) echo "MAKO-CI-0057: Flatpak repository returned HTTP $status" >&2; exit 1 ;;
-esac
+if ! restore_flatpak "$repository" "$work/key.gpg" "$url"; then
+    echo 'MAKO-CI-0057: Could not restore the signed Flatpak repository from GitHub Pages' >&2
+    exit 1
+fi
 
 tar -C "$work/export" -xf dist/mako-flatpak-repository.tar
 commit_flatpak "$signer" "$work/export/repo" "$repository" "$version"
 ostree --repo="$repository" fsck
 commit=$(ostree --repo="$repository" rev-parse "$app_ref")
-write_ref "$url" "$work/key.gpg" > "dist/$app_id.flatpakref"
-cp "dist/$app_id.flatpakref" "$site/"
+write_ref "$url" "$work/key.gpg" > dist/Mako.flatpakref
+export_bundle "$repository" dist/Mako-x86_64.flatpak "$url" "$work/key.gpg"
+cp dist/Mako.flatpakref "$site/"
+cp "$public_key" "$site/Mako.asc"
 printf '%s\n' "$commit" > "$site/flatpak-commit"
 echo "commit=$commit" >> "$GITHUB_OUTPUT"

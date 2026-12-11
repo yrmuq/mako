@@ -75,13 +75,13 @@ cp "$PACK/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
 cp "$ROOT/packaging/io.github.yrmuq.mako.desktop" "$APPDIR/mako.desktop"
 cp "$APPDIR/mako.desktop" "$APPDIR/usr/share/applications/io.github.yrmuq.mako.desktop"
-cp "$ROOT/assets/icon.svg" "$APPDIR/mako.svg"
-cp "$ROOT/assets/icon.png" "$APPDIR/.DirIcon"
+cp "$ROOT/resources/icon.svg" "$APPDIR/mako.svg"
+cp "$ROOT/resources/icon.png" "$APPDIR/.DirIcon"
 cp "$APPDIR/mako.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/mako.svg"
 
-OUT="$DIST/mako-$ARCH.AppImage"
+OUT="$DIST/Mako-$ARCH.AppImage"
 cd "$DIST"
-set -- "mako-$ARCH.AppImage"
+set -- "Mako-$ARCH.AppImage"
 . "$PACK/channel.sh"
 if [ "$channel" = draft ]; then
     rm -f "$1.zsync"
@@ -89,7 +89,5 @@ if [ "$channel" = draft ]; then
 else
     APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream -u "$update_info" "$APPDIR" "$OUT"
     zsyncmake -u "${MAKO_ASSET_URL:?Exact release AppImage URL is required}" -o "$1.zsync" "$1"
-    set -- "$1" "$1.zsync"
 fi
 chmod +x "$OUT"
-sha256sum "$@" > "mako-$ARCH.AppImage.sha256"

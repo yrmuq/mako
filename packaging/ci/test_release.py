@@ -38,6 +38,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse(program_file(path), path)
         self.assertTrue(program_file("Cargo.lock"))
         self.assertTrue(program_file("src/desktop.rs"))
+        self.assertTrue(program_file("resources/bear-girl/builtin-body"))
 
     def test_grouped_major_updates_are_kept_for_manual_review(self):
         old = '[[package]]\nname = "foo"\nversion = "1.0.0"'

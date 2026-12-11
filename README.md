@@ -8,7 +8,10 @@
 ---
 
 > [!NOTE]
-> **Active Development:** `mako` changes frequently and may contain bugs. Delete the config file to restore the default settings.
+> **Active Development:** `mako` changes frequently and may contain bugs. To restore default preferences, close mako and delete `$XDG_CONFIG_HOME/mako/config.toml` (defaults to `~/.config/mako/config.toml`).
+
+> [!WARNING]
+> The settings and tray panel incorporate code from [yrmuq/shinpi](https://github.com/yrmuq/shinpi) under `GPL-3.0-only`. See [NOTICE](NOTICE) for attribution.
 
 ---
 
@@ -118,7 +121,7 @@ Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gea
 
 ### Flatpak
 
-Install the [`x86_64` Flatpak](https://yrmuq.github.io/mako/io.github.yrmuq.mako.flatpakref) from the signed mako repository on GitHub Pages. Flathub provides its Freedesktop runtime. Use [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) to manage the installation. Update with your software manager or run `flatpak update io.github.yrmuq.mako`.
+Install [`Mako.flatpakref`](https://yrmuq.github.io/mako/Mako.flatpakref) from the signed GitHub Pages repository. The installer and the standalone `Mako-x86_64.flatpak` bundle are also available on GitHub Releases. Flathub provides its Freedesktop runtime. Use [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) to manage the installation. Update with your software manager or run `flatpak update io.github.yrmuq.mako` for installations from the signed repository. To install the standalone bundle, run `flatpak install ./Mako-x86_64.flatpak`.
 
 ---
 

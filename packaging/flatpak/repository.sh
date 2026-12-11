@@ -7,6 +7,12 @@ app_ref=app/$app_id/x86_64/stable
 remote_name=mako
 runtime_repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 
+export_bundle() {
+    local repository=$1 filename=$2 url=$3 key=$4
+    flatpak build-bundle --arch=x86_64 --repo-url="$url" --runtime-repo="$runtime_repo" \
+        --gpg-keys="$key" "$repository" "$filename" "$app_id" stable
+}
+
 write_ref() {
     local url=$1 key=$2
     cat <<EOF

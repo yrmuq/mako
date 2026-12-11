@@ -51,4 +51,4 @@ runs:
         key: ${{ steps.cache.outputs.cache-primary-key }}
     - name: Verify native Linux startup in Ubuntu and Fedora
       shell: bash
-      run: bash packaging/appimage/smoke-containers.sh dist/mako-x86_64.AppImage ubuntu:26.04 fedora:45
+      run: bash packaging/appimage/smoke-containers.sh dist/Mako-x86_64.AppImage ubuntu:26.04 fedora:45

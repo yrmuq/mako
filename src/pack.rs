@@ -548,11 +548,11 @@ fn load_builtin(id: &str) -> Result<Pack, Fault> {
     macro_rules! artwork {
         ($directory:literal, $images:expr) => {
             BuiltinArt {
-                heart: include_str!(concat!("../assets/", $directory, "/heart")),
-                body: include_str!(concat!("../assets/", $directory, "/body")),
+                heart: include_str!(concat!("../resources/", $directory, "/heart")),
+                body: include_str!(concat!("../resources/", $directory, "/body")),
                 images: $images,
-                arm: include_bytes!(concat!("../assets/", $directory, "/creature/arm.png")),
-                leg: include_bytes!(concat!("../assets/", $directory, "/creature/leg.png")),
+                arm: include_bytes!(concat!("../resources/", $directory, "/creature/arm.png")),
+                leg: include_bytes!(concat!("../resources/", $directory, "/creature/leg.png")),
             }
         };
     }
@@ -562,7 +562,7 @@ fn load_builtin(id: &str) -> Result<Pack, Fault> {
         BOB_ID => artwork!("bob", BOB_IMAGES),
         _ => BuiltinArt {
             // Imported packs without a body still use the original bone positions.
-            body: include_str!("../assets/bear-girl/builtin-body"),
+            body: include_str!("../resources/bear-girl/builtin-body"),
             ..artwork!("bear-girl", BUILTIN_IMAGES)
         },
     };
@@ -573,14 +573,14 @@ fn load_builtin(id: &str) -> Result<Pack, Fault> {
     images.insert(
         "it-1".into(),
         crop(decode(include_bytes!(
-            "../assets/bear-girl/pocket/it-1.png"
+            "../resources/bear-girl/pocket/it-1.png"
         ))?)?,
     );
     let mut pack = assemble(
         id,
         art.heart,
         art.body,
-        include_str!("../assets/bear-girl/anima"),
+        include_str!("../resources/bear-girl/anima"),
         images,
     )?;
     add_shared_limb(&mut pack, "hand", "", (40.0, 26.0), art.arm)?;
@@ -642,41 +642,41 @@ fn add_shared_limb(
 const BUILTIN_IMAGES: &[(&str, &[u8])] = &[
     (
         "head",
-        include_bytes!("../assets/bear-girl/creature/head.png"),
+        include_bytes!("../resources/bear-girl/creature/head.png"),
     ),
     (
         "eyes-open",
-        include_bytes!("../assets/bear-girl/creature/eyes-open.png"),
+        include_bytes!("../resources/bear-girl/creature/eyes-open.png"),
     ),
     (
         "eyes-closed",
-        include_bytes!("../assets/bear-girl/creature/eyes-closed.png"),
+        include_bytes!("../resources/bear-girl/creature/eyes-closed.png"),
     ),
     (
         "mouth",
-        include_bytes!("../assets/bear-girl/creature/mouth.png"),
+        include_bytes!("../resources/bear-girl/creature/mouth.png"),
     ),
     (
         "eyes-shock",
-        include_bytes!("../assets/bear-girl/creature/eyes-shock.png"),
+        include_bytes!("../resources/bear-girl/creature/eyes-shock.png"),
     ),
     (
         "mouth-shock",
-        include_bytes!("../assets/bear-girl/creature/mouth-shock.png"),
+        include_bytes!("../resources/bear-girl/creature/mouth-shock.png"),
     ),
     (
         "mouth-talk",
-        include_bytes!("../assets/bear-girl/creature/mouth-talk.png"),
+        include_bytes!("../resources/bear-girl/creature/mouth-talk.png"),
     ),
     (
         "torso",
-        include_bytes!("../assets/bear-girl/creature/torso.png"),
+        include_bytes!("../resources/bear-girl/creature/torso.png"),
     ),
 ];
 
 macro_rules! costume_images {
     ($directory:literal; $($name:literal),+ $(,)?) => {
-        &[$(($name, include_bytes!(concat!("../assets/", $directory, "/creature/", $name, ".png")))),+]
+        &[$(($name, include_bytes!(concat!("../resources/", $directory, "/creature/", $name, ".png")))),+]
     };
 }
 
@@ -741,10 +741,10 @@ fn from_reader<R: Read + Seek>(id: &str, reader: R) -> Result<Pack, Fault> {
     };
     let body = raw
         .body
-        .unwrap_or_else(|| include_str!("../assets/bear-girl/body").to_string());
+        .unwrap_or_else(|| include_str!("../resources/bear-girl/body").to_string());
     let anima = raw
         .anima
-        .unwrap_or_else(|| include_str!("../assets/bear-girl/anima").to_string());
+        .unwrap_or_else(|| include_str!("../resources/bear-girl/anima").to_string());
     let mut images = HashMap::new();
     for (name, bytes) in raw.images {
         images.insert(

@@ -9,7 +9,6 @@ import sys
 import urllib.error
 import urllib.request
 import tomllib
-from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -59,17 +58,18 @@ def suppressed(folder, sha, raw):
     if raw_targets != gated_targets or not remaining <= inventory:
         raise SystemExit("MAKO-CI-0037: The native waiver scan does not match the full scan")
     waived = {}
+    for result in filtered:
+        for finding in result.get("ExperimentalModifiedFindings", ()):
+            if (finding["Type"], finding["Status"], Path(finding["Source"]).name) != (
+                    "vulnerability", "ignored", "waivers.yaml"):
+                continue
+            key = finding_key(result["Target"], result["Type"], finding["Finding"])
+            waived[key] = [entry for entry in entries
+                           if (entry["id"], entry["statement"]) == (key[2], finding["Statement"])]
     for key in inventory - remaining:
-        target, _, advisory, _, _, path, purl = key
-        matching = [entry for entry in entries if entry["id"] == advisory
-                    and str(entry["expired_at"])[:10] >= date.today().isoformat()
-                    and (not entry.get("paths") or {target, path}.intersection(entry["paths"]))
-                    and (not entry.get("purls") or any(purl == scope or purl.startswith(scope + "@")
-                                                       for scope in entry["purls"]))]
-        if not matching:
-            raise SystemExit(f"MAKO-CI-0038: Trivy suppressed {advisory} without a matching waiver")
-        waived[key] = matching
-    return waived
+        if not waived.get(key):
+            raise SystemExit(f"MAKO-CI-0038: Trivy suppressed {key[2]} without a matching waiver")
+    return {key: waived[key] for key in inventory - remaining}
 
 
 def summary_row(values):

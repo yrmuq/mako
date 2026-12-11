@@ -23,8 +23,8 @@ for _ in {1..50}; do
     sleep .1
 done
 url="http://127.0.0.1:$port/repo/"
-write_ref "$url" "$work/key.gpg" > "$work/$app_id.flatpakref"
-if ! flatpak install --user --noninteractive --assumeyes --from "$work/$app_id.flatpakref" ||
+write_ref "$url" "$work/key.gpg" > "$work/Mako.flatpakref"
+if ! flatpak install --user --noninteractive --assumeyes --from "$work/Mako.flatpakref" ||
     [[ $(flatpak info --user --show-origin "$app_id") != "$remote_name" ]]; then
     echo 'MAKO-CI-0060: The signed installer did not install from the expected Flatpak remote' >&2
     exit 1
@@ -54,6 +54,15 @@ if ! dbus-run-session -- flatpak run --command=sh "$app_id" -ec '
     exit 1
 fi
 echo 'Verified signed Flatpak installation, update and settings preservation'
+
+export_bundle "$repository" "$work/Mako-x86_64.flatpak" "$url" "$work/key.gpg"
+expected_commit=$(ostree --repo="$repository" rev-parse "$app_ref")
+flatpak uninstall --user --noninteractive --assumeyes "$app_id"
+if ! flatpak install --user --noninteractive --assumeyes "$work/Mako-x86_64.flatpak" ||
+    [[ $(flatpak info --user --show-commit "$app_id") != "$expected_commit" ]]; then
+    echo 'MAKO-CI-0064: The standalone Flatpak did not install the expected signed commit' >&2
+    exit 1
+fi
 
 dbus-run-session -- bash -ec '
     /usr/bin/python3 packaging/flatpak/test-watcher.py "$1/registrations" "$1/watcher-ready" &

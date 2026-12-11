@@ -4,9 +4,6 @@ import hashlib
 import sys
 from pathlib import Path
 
-IMAGE = "mako-x86_64.AppImage"
-
-
 def verify(image, control, url):
     fields = {}
     with Path(control).open("rb") as stream:

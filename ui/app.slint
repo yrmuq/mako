@@ -263,7 +263,7 @@ component InstanceControls inherits HorizontalLayout {
 
 export component Popup inherits Window {
     title: "mako-popup";
-    icon: @image-url("../assets/icon.svg");
+    icon: @image-url("../resources/icon.svg");
     no-frame: true;
     always-on-top: true;
     background: transparent;
@@ -357,7 +357,7 @@ export component Popup inherits Window {
 
 export component SettingsWindow inherits Window {
     title: "mako";
-    icon: @image-url("../assets/icon.svg");
+    icon: @image-url("../resources/icon.svg");
     width: 600px; height: 630px;
     background: Breeze.window;
     default-font-size: 13.333px;
@@ -614,7 +614,7 @@ export component SettingsWindow inherits Window {
                             ToolButton {
                                 width: 100px; height: 100px; flat: true; label: "mako";
                                 clicked => { root.logo-tapped(); }
-                                Image { source: @image-url("../assets/icon.svg"); width: 100%; height: 100%; image-fit: contain; }
+                                Image { source: @image-url("../resources/icon.svg"); width: 100%; height: 100%; image-fit: contain; }
                             }
                         }
                         Text { text: "mako"; font-size: 16px; font-weight: 700; color: Breeze.fg; horizontal-alignment: center; }

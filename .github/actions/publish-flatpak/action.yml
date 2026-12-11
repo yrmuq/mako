@@ -19,7 +19,6 @@ runs:
       id: repo
       shell: bash
       env:
-        GH_TOKEN: ${{ github.token }}
         MAKO_FLATPAK_GPG_KEY: ${{ inputs.signing-key }}
         RELEASE_TAG: ${{ inputs.tag }}
       run: bash packaging/flatpak/prepare-pages.sh "$RELEASE_TAG"
@@ -43,7 +42,8 @@ runs:
             ostree --repo="$repo" init --mode=archive
             if restore_flatpak "$repo" "$key" "$url/flatpak/" &&
                 [[ "$(ostree --repo="$repo" rev-parse "$app_ref")" == "$COMMIT" ]] &&
-                curl -fsS --max-time 10 "$url/$app_id.flatpakref?commit=$COMMIT" | cmp - "dist/$app_id.flatpakref"; then
+                curl -fsS --max-time 10 "$url/Mako.flatpakref?commit=$COMMIT" | cmp - dist/Mako.flatpakref &&
+                curl -fsS --max-time 10 "$url/Mako.asc?commit=$COMMIT" | cmp - packaging/flatpak/repository.asc; then
               exit 0
             fi
           fi

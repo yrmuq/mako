@@ -26,7 +26,7 @@ modules:
       - install -Dm755 target/release/mako /app/bin/mako
       - install -Dm644 packaging/io.github.yrmuq.mako.desktop /app/share/applications/io.github.yrmuq.mako.desktop
       - sed -i 's/^Icon=mako$/Icon=io.github.yrmuq.mako/' /app/share/applications/io.github.yrmuq.mako.desktop
-      - install -Dm644 assets/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.yrmuq.mako.svg
+      - install -Dm644 resources/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.yrmuq.mako.svg
       - install -Dm644 packaging/flatpak/io.github.yrmuq.mako.metainfo.xml /app/share/metainfo/io.github.yrmuq.mako.metainfo.xml
       - install -Dm644 -t /app/share/mako/languages languages/*.ini
       - install -Dm644 -t /app/share/doc/mako LICENSE NOTICE
