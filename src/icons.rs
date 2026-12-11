@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use slint::Image;
 
-use crate::config::{config_home, ini_value};
+use crate::config::{desktop_config_home, ini_value};
 
 pub struct Icon {
     pub image: Image,
@@ -22,7 +22,7 @@ pub struct Theme {
 
 impl Theme {
     pub fn load() -> Self {
-        let config = config_home();
+        let config = desktop_config_home();
         let kde = fs::read_to_string(config.join("kdeglobals")).unwrap_or_default();
         let gtk = fs::read_to_string(config.join("gtk-3.0/settings.ini")).unwrap_or_default();
         let name = ini_value(&kde, "Icons", "Theme")

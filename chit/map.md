@@ -19,7 +19,8 @@
 - `src/snowman.rs` — snowman drag speed and fragments.
 - `src/rag.rs` — suspended and free ragdoll motion, joint limits and landing pose.
 - `src/i18n.rs` — `languages/*.ini` catalogs and system-language detection.
-- `src/config.rs` — XDG preferences for appearance and tray order.
+- `src/config.rs` — XDG preferences and host desktop configuration paths.
+- `src/appearance.rs` — KDE colors and fonts for settings and the tray panel.
 - `src/desktop.rs` and `ui/app.slint` — tray, quick panel, preferences and ZIP import.
 - `src/icons.rs` — desktop icon-theme lookup and symbolic icon tint detection.
 - `src/place.rs` and `ui/place.js` — tray popup positioning and fullscreen output tracking on KWin.

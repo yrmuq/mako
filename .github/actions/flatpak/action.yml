@@ -7,7 +7,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree desktop-file-utils appstream dbus-x11 python3-dbus python3-gi kwin-wayland libegl1 libgl1-mesa-dri x11-utils xauth xvfb
+        sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree desktop-file-utils appstream dbus-x11 python3-dbus python3-gi python3-xlib kwin-wayland libegl1 libgl1-mesa-dri x11-utils xauth xvfb xdotool libglib2.0-bin
         if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
         fi

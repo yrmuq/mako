@@ -17,7 +17,8 @@ export struct Attribution {
 
 // Colors are filled from the active KDE scheme. Defaults are current Breeze Light.
 export global Breeze {
-    in-out property <bool> dark: false;
+    in-out property <string> font-family;
+    in-out property <length> font-size: 13.333px;
     in-out property <color> window: #eff0f1;
     in-out property <color> button: #fcfcfc;
     in-out property <color> button-hover: #f6f6f7;
@@ -98,12 +99,14 @@ component BreezeIcon inherits Rectangle {
 
 component SettingRow inherits HorizontalLayout {
     in property <string> label;
-    in property <length> label-width: 260px;
+    in property <length> label-width: Math.min(245px, self.width * 0.4);
     spacing: 16px;
     Text {
         text: root.label;
         color: Breeze.fg;
-        width: root.label-width;
+        min-width: 0px;
+        preferred-width: root.label-width;
+        horizontal-stretch: 0;
         vertical-alignment: center;
         wrap: word-wrap;
     }
@@ -144,7 +147,7 @@ component AboutLink inherits Rectangle {
 component PageTabs inherits Rectangle {
     in property <[string]> labels;
     in-out property <int> selected;
-    height: 32px;
+    height: Math.max(32px, Breeze.font-size + 10px);
     accessible-role: tab-list;
     accessible-item-count: root.labels.length;
     accessible-delegate-focus: root.selected;
@@ -270,9 +273,9 @@ export component Popup inherits Window {
     width: 300px;
     in property <float> reveal: 1;
     private property <int> tile-columns: 3;
-    private property <length> tile-height: 106px;
+    private property <length> tile-height: 82px + Math.max(24px, Breeze.font-size + 8px);
     private property <length> tile-grid-height: Math.max(0px, Math.ceil(root.rows.length * 1.0 / root.tile-columns) * (root.tile-height + 6px) - 6px);
-    height: 52px + Math.min(420px, Math.max(88px, root.tile-grid-height));
+    height: Math.max(52px, Breeze.font-size + 33px) + Math.min(240px, Math.max(88px, root.tile-grid-height));
     in property <image> configure-icon: @image-url("icons/configure.svg");
     in property <bool> tint-configure: true;
     in property <image> pin-icon: @image-url("icons/window-pin.svg");
@@ -285,11 +288,14 @@ export component Popup inherits Window {
     in-out property <bool> pinned;
     callback configure(bool);
     in property <bool> dark;
-    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { root.apply-color-scheme(); }
+    changed dark => { root.apply-color-scheme(); }
+    function apply-color-scheme() { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
     callback pin-toggled();
     callback add-instance(string);
     callback remove-instance(string);
-    default-font-size: 13.333px;
+    default-font-family: Breeze.font-family;
+    default-font-size: Breeze.font-size;
     Rectangle {
         y: (1 - root.reveal) * root.height;
         width: parent.width;
@@ -301,8 +307,12 @@ export component Popup inherits Window {
         VerticalLayout {
             padding: 8px; spacing: 4px;
             Rectangle {
-                height: 32px;
-                Text { x: 8px; height: parent.height; text: Translations.tr(13); color: Breeze.fg; vertical-alignment: center; font-weight: 600; }
+                height: Math.max(32px, Breeze.font-size + 8px);
+                Text {
+                    x: 8px; width: parent.width - 80px; height: parent.height;
+                    text: Translations.tr(13); color: Breeze.fg; vertical-alignment: center;
+                    font-weight: 600; overflow: elide;
+                }
                 ToolButton {
                     x: parent.width - 68px; label: Translations.tr(16);
                     clicked => { root.configure(false); }
@@ -340,7 +350,7 @@ export component Popup inherits Window {
                                 Image { source: row.face; width: 68px; height: 68px; image-fit: contain; }
                             }
                             InstanceControls {
-                                height: 24px;
+                                height: Math.max(24px, Breeze.font-size + 8px);
                                 count: row.count;
                                 add-icon: root.add-icon; tint-add: root.tint-add;
                                 remove-icon: root.remove-icon; tint-remove: root.tint-remove;
@@ -358,9 +368,11 @@ export component Popup inherits Window {
 export component SettingsWindow inherits Window {
     title: "mako";
     icon: @image-url("../resources/icon.svg");
-    width: 600px; height: 630px;
+    preferred-width: 600px; preferred-height: 520px;
+    min-width: 360px; min-height: 260px;
     background: Breeze.window;
-    default-font-size: 13.333px;
+    default-font-family: Breeze.font-family;
+    default-font-size: Breeze.font-size;
     in-out property <int> tab;
     in-out property <bool> dev-open;
     in-out property <int> language-index;
@@ -394,7 +406,7 @@ export component SettingsWindow inherits Window {
     in property <int> date-days: 31;
     private property <string> deleting-id;
     private property <string> deleting-name;
-    private property <int> tile-columns: 4;
+    private property <int> tile-columns: Math.max(2, Math.min(4, Math.floor((root.width - 32px) / 116px)));
     private property <length> tile-height: 146px;
     private property <length> tile-grid-height: Math.max(0px, Math.ceil(root.installed.length * 1.0 / root.tile-columns) * (root.tile-height + 8px) - 8px);
     private property <int> drag-from: -1;
@@ -431,83 +443,87 @@ export component SettingsWindow inherits Window {
             labels: root.dev-open ? [Translations.tr(12), Translations.tr(13), Translations.tr(14), Translations.tr(15)] : [Translations.tr(12), Translations.tr(13), Translations.tr(14)];
             selected <=> root.tab;
         }
-        if root.tab == 0: VerticalLayout {
-            padding: 12px; spacing: 14px; alignment: start;
-            SettingRow {
-                label: Translations.tr(2);
-                ComboBox {
-                    model: [Translations.tr(4), Translations.tr(5), Translations.tr(6)];
-                    current-index <=> root.language-index;
-                    selected => { root.language-selected(self.current-index); }
+        if root.tab == 0: general := ScrollView {
+            content-width: self.visible-width;
+            VerticalLayout {
+                width: general.visible-width;
+                padding: 12px; spacing: 14px; alignment: start;
+                SettingRow {
+                    label: Translations.tr(2);
+                    ComboBox {
+                        model: [Translations.tr(4), Translations.tr(5), Translations.tr(6)];
+                        current-index <=> root.language-index;
+                        selected => { root.language-selected(self.current-index); }
+                    }
                 }
-            }
-            SettingRow {
-                label: Translations.tr(3);
-                ComboBox {
-                    model: [Translations.tr(4), Translations.tr(7), Translations.tr(8)];
-                    current-index <=> root.theme-index;
-                    selected => { root.theme-selected(self.current-index); }
+                SettingRow {
+                    label: Translations.tr(3);
+                    ComboBox {
+                        model: [Translations.tr(4), Translations.tr(7), Translations.tr(8)];
+                        current-index <=> root.theme-index;
+                        selected => { root.theme-selected(self.current-index); }
+                    }
                 }
-            }
-            SettingRow {
-                label: Translations.tr(46);
-                ComboBox {
-                    model: [Translations.tr(47), Translations.tr(48), Translations.tr(49)];
-                    current-index <=> root.input-mode-index;
-                    selected => { root.input-mode-selected(self.current-index); }
+                SettingRow {
+                    label: Translations.tr(46);
+                    ComboBox {
+                        model: [Translations.tr(47), Translations.tr(48), Translations.tr(49)];
+                        current-index <=> root.input-mode-index;
+                        selected => { root.input-mode-selected(self.current-index); }
+                    }
                 }
-            }
-            SettingRow {
-                label: Translations.tr(52);
-                ComboBox {
-                    model: [Translations.tr(69), Translations.tr(70), Translations.tr(71)];
-                    current-index <=> root.precipitation-mode;
-                    selected => { root.precipitation-selected(self.current-index); }
+                SettingRow {
+                    label: Translations.tr(52);
+                    ComboBox {
+                        model: [Translations.tr(69), Translations.tr(70), Translations.tr(71)];
+                        current-index <=> root.precipitation-mode;
+                        selected => { root.precipitation-selected(self.current-index); }
+                    }
                 }
-            }
-            if root.precipitation-mode == 2: SettingRow {
-                label: Translations.tr(72);
-                VerticalLayout {
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        LineEdit {
-                            text <=> root.city-query;
-                            placeholder-text: Translations.tr(73);
-                            accessible-label: Translations.tr(72);
-                            edited(value) => { root.city-edited(value); }
-                            accepted => {
-                                if root.city-suggestions.length > 0 { root.city-selected(0); }
+                if root.precipitation-mode == 2: SettingRow {
+                    label: Translations.tr(72);
+                    VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                text <=> root.city-query;
+                                placeholder-text: Translations.tr(73);
+                                accessible-label: Translations.tr(72);
+                                edited(value) => { root.city-edited(value); }
+                                accepted => {
+                                    if root.city-suggestions.length > 0 { root.city-selected(0); }
+                                }
+                            }
+                            if root.weather-ready: VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 22px; height: 22px; border-radius: 11px;
+                                    background: #25834c; accessible-role: text;
+                                    accessible-label: root.weather-status;
+                                    Text { text: "✓"; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                                }
                             }
                         }
-                        if root.weather-ready: VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 22px; height: 22px; border-radius: 11px;
-                                background: #25834c; accessible-role: text;
-                                accessible-label: root.weather-status;
-                                Text { text: "✓"; color: white; horizontal-alignment: center; vertical-alignment: center; }
-                            }
+                        for city[index] in root.city-suggestions: Button {
+                            text: city;
+                            clicked => { root.city-selected(index); }
+                        }
+                        if root.weather-status != "" && !root.weather-ready: Text {
+                            text: root.weather-status;
+                            color: Breeze.fg; wrap: word-wrap;
                         }
                     }
-                    for city[index] in root.city-suggestions: Button {
-                        text: city;
-                        clicked => { root.city-selected(index); }
-                    }
-                    if root.weather-status != "" && !root.weather-ready: Text {
-                        text: root.weather-status;
-                        color: Breeze.fg; wrap: word-wrap;
-                    }
                 }
-            }
-            SettingRow {
-                label: Translations.tr(11);
-                Slider {
-                    minimum: root.size-minimum; maximum: root.size-maximum; step: 1;
-                    value <=> root.size-value;
-                    changed(value) => { root.size-selected(value); }
+                SettingRow {
+                    label: Translations.tr(11);
+                    Slider {
+                        minimum: root.size-minimum; maximum: root.size-maximum; step: 1;
+                        value <=> root.size-value;
+                        changed(value) => { root.size-selected(value); }
+                    }
+                    Text { text: "\{Math.round(root.size-value)} px"; width: 56px; vertical-alignment: center; color: Breeze.fg; }
                 }
-                Text { text: "\{Math.round(root.size-value)} px"; width: 56px; vertical-alignment: center; color: Breeze.fg; }
             }
         }
         if root.tab == 1: VerticalLayout {
@@ -654,84 +670,88 @@ export component SettingsWindow inherits Window {
                 }
             }
         }
-        if root.tab == 3 && root.dev-open: VerticalLayout {
-            padding: 12px; spacing: 14px; alignment: start;
-            SettingRow {
-                label: Translations.tr(25) + " (%)";
-                SpinBox {
-                    minimum: 25; maximum: 200; value <=> root.width-value;
-                    edited(value) => { root.proportions-selected(value, root.height-value); }
-                }
-            }
-            SettingRow {
-                label: Translations.tr(26) + " (%)";
-                SpinBox {
-                    minimum: 25; maximum: 200; value <=> root.height-value;
-                    edited(value) => { root.proportions-selected(root.width-value, value); }
-                }
-            }
-            SettingRow {
-                label: Translations.tr(50);
-                Slider {
-                    minimum: 25; maximum: 200; step: 1;
-                    value <=> root.snow-size;
-                    changed(value) => { root.snow-selected(Math.round(value), Math.round(root.snow-speed)); }
-                }
-                Text { text: "\{Math.round(root.snow-size)}%"; width: 56px; vertical-alignment: center; color: Breeze.fg; }
-            }
-            SettingRow {
-                label: Translations.tr(51);
-                Slider {
-                    minimum: 25; maximum: 200; step: 1;
-                    value <=> root.snow-speed;
-                    changed(value) => { root.snow-selected(Math.round(root.snow-size), Math.round(value)); }
-                }
-                Text { text: "\{Math.round(root.snow-speed)}%"; width: 56px; vertical-alignment: center; color: Breeze.fg; }
-            }
-            SettingRow {
-                label: Translations.tr(53);
-                CheckBox {
-                    checked <=> root.preview-date;
-                    toggled => { root.preview-selected(self.checked); }
-                }
-            }
-            HorizontalLayout {
-                spacing: 10px;
-                VerticalLayout {
-                    spacing: 4px;
-                    Text { text: Translations.tr(54); color: Breeze.fg; }
+        if root.tab == 3 && root.dev-open: development := ScrollView {
+            content-width: self.visible-width;
+            VerticalLayout {
+                width: development.visible-width;
+                padding: 12px; spacing: 14px; alignment: start;
+                SettingRow {
+                    label: Translations.tr(25) + " (%)";
                     SpinBox {
-                        enabled: root.preview-date; minimum: 1; maximum: root.date-days; value <=> root.date-day;
-                        edited(value) => { root.date-selected(value, root.date-month, root.date-year); }
+                        minimum: 25; maximum: 200; value <=> root.width-value;
+                        edited(value) => { root.proportions-selected(value, root.height-value); }
                     }
                 }
-                VerticalLayout {
-                    spacing: 4px;
-                    Text { text: Translations.tr(55); color: Breeze.fg; }
+                SettingRow {
+                    label: Translations.tr(26) + " (%)";
                     SpinBox {
-                        enabled: root.preview-date; minimum: 1; maximum: 12; value <=> root.date-month;
-                        edited(value) => { root.date-selected(root.date-day, value, root.date-year); }
+                        minimum: 25; maximum: 200; value <=> root.height-value;
+                        edited(value) => { root.proportions-selected(root.width-value, value); }
                     }
                 }
-                VerticalLayout {
-                    spacing: 4px;
-                    Text { text: Translations.tr(56); color: Breeze.fg; }
-                    SpinBox {
-                        enabled: root.preview-date; minimum: 1; maximum: 9999; value <=> root.date-year;
-                        edited(value) => { root.date-selected(root.date-day, root.date-month, value); }
+                SettingRow {
+                    label: Translations.tr(50);
+                    Slider {
+                        minimum: 25; maximum: 200; step: 1;
+                        value <=> root.snow-size;
+                        changed(value) => { root.snow-selected(Math.round(value), Math.round(root.snow-speed)); }
+                    }
+                    Text { text: "\{Math.round(root.snow-size)}%"; width: 56px; vertical-alignment: center; color: Breeze.fg; }
+                }
+                SettingRow {
+                    label: Translations.tr(51);
+                    Slider {
+                        minimum: 25; maximum: 200; step: 1;
+                        value <=> root.snow-speed;
+                        changed(value) => { root.snow-selected(Math.round(root.snow-size), Math.round(value)); }
+                    }
+                    Text { text: "\{Math.round(root.snow-speed)}%"; width: 56px; vertical-alignment: center; color: Breeze.fg; }
+                }
+                SettingRow {
+                    label: Translations.tr(53);
+                    CheckBox {
+                        checked <=> root.preview-date;
+                        toggled => { root.preview-selected(self.checked); }
                     }
                 }
-            }
-            HorizontalLayout {
-                spacing: 10px;
-                Button { text: Translations.tr(66); clicked => { root.call-santa(); } }
-                Button { text: Translations.tr(67); clicked => { root.call-ufo(); } }
-            }
-            HorizontalLayout {
-                spacing: 10px;
-                Button { text: Translations.tr(80); clicked => { root.call-event(0); } }
-                Button { text: Translations.tr(81); clicked => { root.call-event(1); } }
-                Button { text: Translations.tr(82); clicked => { root.call-event(2); } }
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: Translations.tr(54); color: Breeze.fg; }
+                        SpinBox {
+                            enabled: root.preview-date; minimum: 1; maximum: root.date-days; value <=> root.date-day;
+                            edited(value) => { root.date-selected(value, root.date-month, root.date-year); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: Translations.tr(55); color: Breeze.fg; }
+                        SpinBox {
+                            enabled: root.preview-date; minimum: 1; maximum: 12; value <=> root.date-month;
+                            edited(value) => { root.date-selected(root.date-day, value, root.date-year); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: Translations.tr(56); color: Breeze.fg; }
+                        SpinBox {
+                            enabled: root.preview-date; minimum: 1; maximum: 9999; value <=> root.date-year;
+                            edited(value) => { root.date-selected(root.date-day, root.date-month, value); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Button { text: Translations.tr(66); clicked => { root.call-santa(); } }
+                    Button { text: Translations.tr(67); clicked => { root.call-ufo(); } }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Button { text: Translations.tr(80); clicked => { root.call-event(0); } }
+                    Button { text: Translations.tr(81); clicked => { root.call-event(1); } }
+                    Button { text: Translations.tr(82); clicked => { root.call-event(2); } }
+                }
             }
         }
     }
@@ -739,7 +759,8 @@ export component SettingsWindow inherits Window {
         width: root.width; height: root.height; background: #00000077;
         TouchArea {}
         Rectangle {
-            width: Math.min(parent.width - 32px, 380px); height: 160px;
+            width: Math.min(parent.width - 32px, 440px);
+            height: Math.min(parent.height - 24px, Math.max(160px, 8 * Breeze.font-size));
             x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
             background: Breeze.window; border-color: Breeze.frame; border-radius: Breeze.radius; border-width: 1px;
             VerticalLayout {
@@ -761,5 +782,7 @@ export component SettingsWindow inherits Window {
         }
     }
     in property <bool> dark;
-    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { root.apply-color-scheme(); }
+    changed dark => { root.apply-color-scheme(); }
+    function apply-color-scheme() { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
 }

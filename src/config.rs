@@ -289,43 +289,10 @@ impl Settings {
     fn height_at_unit_scale(&self) -> f32 {
         SPRITE_H * self.height as f32 / 100.0
     }
-
-    pub fn dark(&self) -> bool {
-        match self.theme {
-            ThemePref::System => system_dark(),
-            ThemePref::Light => false,
-            ThemePref::Dark => true,
-        }
-    }
 }
 
 fn proportion(value: &str) -> u32 {
     value.parse::<u32>().unwrap_or(100).clamp(25, 200)
-}
-
-fn kde_dark(text: &str) -> Option<bool> {
-    if let Some(background) = ini_value(text, "Colors:Window", "BackgroundNormal") {
-        let channels: Vec<_> = background
-            .split(',')
-            .map(|value| value.trim().parse::<u8>())
-            .collect();
-        if let [Ok(red), Ok(green), Ok(blue)] = channels.as_slice() {
-            let brightness =
-                2126 * u32::from(*red) + 7152 * u32::from(*green) + 722 * u32::from(*blue);
-            return Some(brightness < 1_280_000);
-        }
-    }
-    ini_value(text, "General", "ColorScheme")
-        .map(|scheme| scheme.to_ascii_lowercase().contains("dark"))
-}
-
-fn system_dark() -> bool {
-    let kde = fs::read_to_string(config_home().join("kdeglobals")).unwrap_or_default();
-    kde_dark(&kde).unwrap_or_else(|| {
-        env::var("GTK_THEME")
-            .ok()
-            .is_some_and(|theme| theme.to_ascii_lowercase().ends_with(":dark"))
-    })
 }
 
 pub(crate) fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
@@ -364,10 +331,8 @@ pub(crate) fn config_home() -> PathBuf {
         .join(".config")
 }
 
-/// Height of the bottom Plasma panel, so the pet stands on its top edge.
-/// Zero when there is no bottom panel. X11 already uses the work area.
-pub fn bottom_panel() -> f32 {
-    let dir = if env::var_os("FLATPAK_ID").is_some() {
+pub(crate) fn desktop_config_home() -> PathBuf {
+    if env::var_os("FLATPAK_ID").is_some() {
         env::var_os("HOST_XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -375,7 +340,13 @@ pub fn bottom_panel() -> f32 {
             .unwrap_or_else(config_home)
     } else {
         config_home()
-    };
+    }
+}
+
+/// Height of the bottom Plasma panel, so the pet stands on its top edge.
+/// Zero when there is no bottom panel. X11 already uses the work area.
+pub fn bottom_panel() -> f32 {
+    let dir = desktop_config_home();
     let applets =
         fs::read_to_string(dir.join("plasma-org.kde.plasma.desktop-appletsrc")).unwrap_or_default();
     let shell = fs::read_to_string(dir.join("plasmashellrc")).unwrap_or_default();

@@ -64,6 +64,7 @@
 | `MAKO-CI-0062` | The Flatpak update did not preserve the installed preferences. |
 | `MAKO-CI-0063` | The Flatpak tray did not register with the watcher in both native sessions. |
 | `MAKO-CI-0064` | The standalone Flatpak did not install the expected signed commit. |
+| `MAKO-CI-0065` | The settings window did not use the test KDE background color. |
 | `MAKO-IMPORT-0001` | The selected ZIP could not be opened or read. |
 | `MAKO-IMPORT-0002` | The selected ZIP exceeds the archive size limit. |
 | `MAKO-IMPORT-0003` | The custom ZIP could not be installed. |
