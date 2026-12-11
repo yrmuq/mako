@@ -63,10 +63,16 @@ impl Kwin {
         let bus = ready_connection(ready, fullscreen)?;
         let destination = bus.unique_name().ok_or("missing D-Bus unique name")?;
         let destination = serde_json::to_string(destination.as_str())?;
-        let mut script = tempfile::Builder::new()
-            .prefix("mako-tray-")
-            .suffix(".js")
-            .tempfile()?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("mako-tray-").suffix(".js");
+        let mut script = if std::env::var_os("FLATPAK_ID").is_some() {
+            let runtime =
+                std::env::var_os("XDG_RUNTIME_DIR").ok_or("missing XDG runtime directory")?;
+            builder
+                .tempfile_in(std::path::PathBuf::from(runtime).join("app/io.github.yrmuq.mako"))?
+        } else {
+            builder.tempfile()?
+        };
         writeln!(script, "const makoReadyBus = {destination};")?;
         script.write_all(include_bytes!("../ui/place.js"))?;
         let name = script.path().to_str().ok_or("invalid KWin script path")?;

@@ -1,0 +1,53 @@
+name: Publish the signed Flatpak repository
+description: Deploy and verify the repository on GitHub Pages before publishing the release assets
+inputs:
+  tag:
+    description: Exact stable tag of the built package
+    required: true
+  signing-key:
+    description: CI-only private key for the stable repository
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install Flatpak deployment tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends flatpak ostree
+    - name: Sign repository and installer
+      id: repo
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        MAKO_FLATPAK_GPG_KEY: ${{ inputs.signing-key }}
+        RELEASE_TAG: ${{ inputs.tag }}
+      run: bash packaging/flatpak/prepare-pages.sh "$RELEASE_TAG"
+    - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      with:
+        path: ${{ runner.temp }}/flatpak-site
+    - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+    - name: Verify the deployed signature and commit
+      shell: bash
+      env:
+        COMMIT: ${{ steps.repo.outputs.commit }}
+      run: |
+        set -euo pipefail
+        . packaging/flatpak/repository.sh
+        url=https://yrmuq.github.io/mako
+        key="$RUNNER_TEMP/mako-flatpak.gpg"
+        gpg --batch --dearmor < packaging/flatpak/repository.asc > "$key"
+        for _ in {1..20}; do
+          if [[ "$(curl -fsS --max-time 10 "$url/flatpak-commit?commit=$COMMIT" || true)" == "$COMMIT" ]]; then
+            repo=$(mktemp -d "$RUNNER_TEMP/verify-flatpak.XXXXXX")
+            ostree --repo="$repo" init --mode=archive
+            if restore_flatpak "$repo" "$key" "$url/flatpak/" &&
+                [[ "$(ostree --repo="$repo" rev-parse "$app_ref")" == "$COMMIT" ]] &&
+                curl -fsS --max-time 10 "$url/$app_id.flatpakref?commit=$COMMIT" | cmp - "dist/$app_id.flatpakref"; then
+              exit 0
+            fi
+          fi
+          sleep 5
+        done
+        echo 'MAKO-CI-0058: GitHub Pages did not serve the expected signed Flatpak commit' >&2
+        exit 1

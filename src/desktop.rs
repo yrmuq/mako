@@ -1169,7 +1169,11 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         labels: [catalog.text(16).into(), catalog.text(ID_QUIT).into()],
         icon: tray_icon(dark),
     };
-    let tray = match tray.assume_sni_available(true).spawn() {
+    let tray = match tray
+        .disable_dbus_name(std::env::var_os("FLATPAK_ID").is_some())
+        .assume_sni_available(true)
+        .spawn()
+    {
         Ok(handle) => Some(handle),
         Err(error) => {
             eprintln!("MAKO-UI-0004: Could not register the tray icon: {error}");

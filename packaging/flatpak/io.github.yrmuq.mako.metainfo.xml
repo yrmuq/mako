@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.yrmuq.mako</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>mako</name>
+  <summary>Animated desktop pets for KDE Plasma</summary>
+  <description>
+    <p>Keep animated pets on your desktop and watch them interact with each other and the seasons. Import custom characters and configure their appearance from the system tray.</p>
+  </description>
+  <launchable type="desktop-id">io.github.yrmuq.mako.desktop</launchable>
+  <url type="homepage">https://github.com/yrmuq/mako</url>
+  <url type="bugtracker">https://github.com/yrmuq/mako/issues</url>
+  <developer id="io.github.yrmuq"><name>yrmuq</name></developer>
+  <screenshots>
+    <screenshot type="default"><image>https://raw.githubusercontent.com/yrmuq/mako/main/assets/screenshot.webp</image></screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+</component>

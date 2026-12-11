@@ -26,13 +26,19 @@ if [ -n "$id" ]; then
 else
     id=$(printf '%s' "$payload" | gh api -X POST "repos/$repo/releases" --input - --jq .id)
 fi
-gh release upload dev dist/mako-x86_64.AppImage dist/mako-x86_64.AppImage.sha256 --repo "$repo" --clobber
-extra=$(gh api "repos/$repo/releases/$id/assets" --jq '.[] | select(.name != "mako-x86_64.AppImage" and .name != "mako-x86_64.AppImage.sha256") | .id')
+set -- mako-x86_64.AppImage mako-x86_64.AppImage.sha256
+if [ "${MAKO_DRAFT_FLATPAK:-false}" = true ]; then
+    test -s dist/io.github.yrmuq.mako-x86_64.flatpak
+    set -- "$@" io.github.yrmuq.mako-x86_64.flatpak
+fi
+asset_names=$(printf '%s\n' "$@" | jq -Rsc 'split("\n")[:-1]')
+(cd dist && gh release upload dev "$@" --repo "$repo" --clobber)
+extra=$(gh api "repos/$repo/releases/$id/assets" --jq ".[] | select(.name as \$name | $asset_names | index(\$name) | not) | .id")
 for asset in $extra; do
     gh api -X DELETE "repos/$repo/releases/assets/$asset"
 done
 test "$(gh api "repos/$repo/releases/$id" --jq .target_commitish)" = "$commit"
-for name in mako-x86_64.AppImage mako-x86_64.AppImage.sha256; do
+for name in "$@"; do
     expected=$(sha256sum "dist/$name" | cut -d ' ' -f1)
     actual=$(gh api "repos/$repo/releases/$id/assets" --jq ".[] | select(.name == \"$name\" and .state == \"uploaded\") | .digest")
     test "$actual" = "sha256:$expected"

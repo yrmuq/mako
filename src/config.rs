@@ -367,7 +367,15 @@ pub(crate) fn config_home() -> PathBuf {
 /// Height of the bottom Plasma panel, so the pet stands on its top edge.
 /// Zero when there is no bottom panel. X11 already uses the work area.
 pub fn bottom_panel() -> f32 {
-    let dir = config_home();
+    let dir = if env::var_os("FLATPAK_ID").is_some() {
+        env::var_os("HOST_XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .unwrap_or_else(config_home)
+    } else {
+        config_home()
+    };
     let applets =
         fs::read_to_string(dir.join("plasma-org.kde.plasma.desktop-appletsrc")).unwrap_or_default();
     let shell = fs::read_to_string(dir.join("plasmashellrc")).unwrap_or_default();

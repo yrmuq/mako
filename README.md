@@ -99,12 +99,12 @@ Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$X
 | Format | `x86_64` | `arm64` |
 | --- | :---: | :---: |
 | `AppImage` | ✅ | ❌ |
-| `Flatpak` | ❌ | ❌ |
+| `Flatpak` | ✅ | ❌ |
 
 | Format | Native Wayland | Native X11 |
 | --- | :---: | :---: |
 | `AppImage` | ✅ | ✅ |
-| `Flatpak` | ❌ | ❌ |
+| `Flatpak` | ✅ | ✅ |
 
 ### Release Scheme
 
@@ -118,7 +118,7 @@ Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gea
 
 ### Flatpak
 
-`Flatpak` packages are not available.
+Install the [`x86_64` Flatpak](https://yrmuq.github.io/mako/io.github.yrmuq.mako.flatpakref) from the signed mako repository on GitHub Pages. Flathub provides its Freedesktop runtime. Use [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) to manage the installation. Update with your software manager or run `flatpak update io.github.yrmuq.mako`.
 
 ---
 

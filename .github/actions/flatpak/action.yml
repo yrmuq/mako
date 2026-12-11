@@ -1,0 +1,22 @@
+name: Build and verify mako Flatpak
+description: Export the x86_64 Flatpak and test signed installation, upgrade and native startup
+runs:
+  using: composite
+  steps:
+    - name: Prepare Flatpak on the runner
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree desktop-file-utils appstream dbus-x11 python3-dbus python3-gi kwin-wayland libegl1 libgl1-mesa-dri x11-utils xauth xvfb
+        if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+    - name: Export the Flatpak from the checked-out source
+      shell: bash
+      run: bash packaging/flatpak/build.sh "$RUNNER_TEMP/mako-flatpak"
+    - name: Verify the package and prepare the unsigned export
+      shell: bash
+      run: |
+        bash packaging/flatpak/check.sh "$RUNNER_TEMP/mako-flatpak/repo"
+        mkdir -p dist
+        tar -C "$RUNNER_TEMP/mako-flatpak" -cf dist/mako-flatpak-repository.tar repo

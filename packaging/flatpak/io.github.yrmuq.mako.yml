@@ -1,0 +1,36 @@
+id: io.github.yrmuq.mako
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: mako
+separate-locales: false
+finish-args:
+  - --socket=wayland
+  - --socket=x11
+  - --share=ipc
+  - --device=dri
+  - --share=network
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.kde.KWin
+  - --filesystem=xdg-config/plasma-org.kde.plasma.desktop-appletsrc:ro
+  - --filesystem=xdg-config/plasmashellrc:ro
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: mako
+    buildsystem: simple
+    build-commands:
+      - cargo build --frozen --release
+      - install -Dm755 target/release/mako /app/bin/mako
+      - install -Dm644 packaging/io.github.yrmuq.mako.desktop /app/share/applications/io.github.yrmuq.mako.desktop
+      - sed -i 's/^Icon=mako$/Icon=io.github.yrmuq.mako/' /app/share/applications/io.github.yrmuq.mako.desktop
+      - install -Dm644 assets/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.yrmuq.mako.svg
+      - install -Dm644 packaging/flatpak/io.github.yrmuq.mako.metainfo.xml /app/share/metainfo/io.github.yrmuq.mako.metainfo.xml
+      - install -Dm644 -t /app/share/mako/languages languages/*.ini
+      - install -Dm644 -t /app/share/doc/mako LICENSE NOTICE
+      - install -Dm644 ui/icons/COPYING /app/share/doc/mako/Breeze-LICENSE.txt
+    sources:
+      - type: dir
+        path: ../..

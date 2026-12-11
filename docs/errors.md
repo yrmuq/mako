@@ -6,7 +6,7 @@
 | `MAKO-CFG-0002` | The configuration directory could not be created. |
 | `MAKO-CFG-0003` | The temporary configuration file could not be written. |
 | `MAKO-CFG-0004` | The configuration file could not be replaced. |
-| `MAKO-CI-0002` | The AppImage failed to map a native window in the smoke session. |
+| `MAKO-CI-0002` | The package failed to map a native window in the smoke session. |
 | `MAKO-CI-0003` | The AppImage channel is unknown. |
 | `MAKO-CI-0005` | The zsync header is malformed or contains duplicate fields. |
 | `MAKO-CI-0006` | The zsync file does not describe the published AppImage. |
@@ -55,6 +55,14 @@
 | `MAKO-CI-0053` | A newer stable version was already published. |
 | `MAKO-CI-0054` | A Trivy waiver lacks a valid advisory, exact scope, reason, or expiry within 30 days. |
 | `MAKO-CI-0055` | The synchronized dev branch could not be pushed after a retry. |
+| `MAKO-CI-0056` | The CI signing secret is missing or does not match the published Flatpak key. |
+| `MAKO-CI-0057` | The existing GitHub Pages Flatpak repository could not be recovered. |
+| `MAKO-CI-0058` | The deployed Flatpak commit or installer on GitHub Pages failed verification. |
+| `MAKO-CI-0059` | Flathub did not advertise a stable Freedesktop runtime for x86_64. |
+| `MAKO-CI-0060` | The signed Flatpak installer did not install from the expected remote. |
+| `MAKO-CI-0061` | The Flatpak update did not advance the installed commit on its existing remote. |
+| `MAKO-CI-0062` | The Flatpak update did not preserve the installed preferences. |
+| `MAKO-CI-0063` | The Flatpak tray did not register with the watcher in both native sessions. |
 | `MAKO-IMPORT-0001` | The selected ZIP could not be opened or read. |
 | `MAKO-IMPORT-0002` | The selected ZIP exceeds the archive size limit. |
 | `MAKO-IMPORT-0003` | The custom ZIP could not be installed. |

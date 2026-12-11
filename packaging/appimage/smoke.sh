@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-only
 set -euo pipefail
-image="$(realpath "${1:?AppImage}")"
-mode="${2:?platform}"
+mode="${1:?platform}"
+shift
 scratch="$(mktemp -d)"
 
 cleanup() {
@@ -20,16 +20,19 @@ cleanup() {
     rm -rf -- "$scratch"
 }
 trap cleanup EXIT
-export XDG_RUNTIME_DIR="$scratch/runtime" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data"
-export XDG_STATE_HOME="$scratch/state"
+export XDG_RUNTIME_DIR="$scratch/runtime"
+if [[ ${1##*/} != flatpak ]]; then
+    export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state"
+    mkdir -m 700 "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+fi
 export APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1
-mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
 
 case "$mode" in
     x11)
         unset WAYLAND_DISPLAY
         export XDG_SESSION_TYPE=x11
-        setsid "$image" > "$scratch/app.log" 2>&1 &
+        setsid "$@" > "$scratch/app.log" 2>&1 &
         app=$!
         for _ in {1..100}; do
             kill -0 "$app" 2>/dev/null || break
@@ -44,13 +47,19 @@ case "$mode" in
         ;;
     wayland)
         unset DISPLAY WAYLAND_DISPLAY
-        export XDG_SESSION_TYPE=wayland WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-        cat > "$scratch/sway.conf" <<'CONF'
+        export XDG_SESSION_TYPE=wayland
+        if [[ ${MAKO_SMOKE_COMPOSITOR:-sway} == kwin ]]; then
+            setsid kwin_wayland --virtual --width 960 --height 540 --socket wayland-mako \
+                > "$scratch/wayland.log" 2>&1 &
+        else
+            export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+            cat > "$scratch/sway.conf" <<'CONF'
 xwayland disable
 output HEADLESS-1 mode 960x540
 output HEADLESS-1 bg #333345 solid_color
 CONF
-        setsid sway -c "$scratch/sway.conf" > "$scratch/sway.log" 2>&1 &
+            setsid sway -c "$scratch/sway.conf" > "$scratch/wayland.log" 2>&1 &
+        fi
         compositor=$!
         for _ in {1..80}; do
             for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
@@ -63,7 +72,7 @@ CONF
             sleep .25
         done
         if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-            WAYLAND_DEBUG=client setsid "$image" > "$scratch/app.log" 2>&1 &
+            WAYLAND_DEBUG=client setsid "$@" > "$scratch/app.log" 2>&1 &
             app=$!
             for _ in {1..100}; do
                 kill -0 "$app" 2>/dev/null || break
@@ -75,10 +84,10 @@ CONF
                 sleep .25
             done
         fi
-        tail -n 40 "$scratch/sway.log"
+        tail -n 40 "$scratch/wayland.log"
         ;;
     *) exit 2 ;;
 esac
 tail -n 80 "$scratch/app.log" 2>/dev/null || true
-echo "MAKO-CI-0002: The AppImage did not map a native $mode window" >&2
+echo "MAKO-CI-0002: mako did not map a native $mode window" >&2
 exit 1

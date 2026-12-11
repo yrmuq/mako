@@ -1,0 +1,72 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
+set -euo pipefail
+. packaging/flatpak/repository.sh
+
+source=$(realpath "${1:?Exported Flatpak repository}")
+work=$(mktemp -d)
+trap 'kill "${server:-}" 2>/dev/null || true; gpgconf --kill gpg-agent; rm -rf "$work"' EXIT
+export GNUPGHOME="$work/gnupg"
+mkdir -m 700 "$GNUPGHOME"
+gpg --batch --passphrase '' --quick-generate-key 'mako CI <test@example.invalid>' rsa3072 sign 0
+signer=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" { print $10; exit }')
+gpg --batch --export "$signer" > "$work/key.gpg"
+repository="$work/repo"
+ostree --repo="$repository" init --mode=archive
+commit_flatpak "$signer" "$source" "$repository" previous
+
+python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$work" > "$work/http.log" 2>&1 &
+server=$!
+for _ in {1..50}; do
+    port=$(awk '/^Serving HTTP/ { print $6 }' "$work/http.log")
+    if [[ $port =~ ^[0-9]+$ ]]; then break; fi
+    sleep .1
+done
+url="http://127.0.0.1:$port/repo/"
+write_ref "$url" "$work/key.gpg" > "$work/$app_id.flatpakref"
+if ! flatpak install --user --noninteractive --assumeyes --from "$work/$app_id.flatpakref" ||
+    [[ $(flatpak info --user --show-origin "$app_id") != "$remote_name" ]]; then
+    echo 'MAKO-CI-0060: The signed installer did not install from the expected Flatpak remote' >&2
+    exit 1
+fi
+installed=$(flatpak info --user --show-commit "$app_id")
+dbus-run-session -- flatpak run --command=sh "$app_id" -ec '
+    mkdir -p "$XDG_CONFIG_HOME/mako"
+    printf "width = 90\n" > "$XDG_CONFIG_HOME/mako/config.toml"
+'
+
+ostree --repo="$work/next" init --mode=archive
+restore_flatpak "$work/next" "$work/key.gpg" "$url"
+test "$(ostree --repo="$work/next" rev-parse "$app_ref")" = "$installed"
+commit_flatpak "$signer" "$source" "$work/next" current
+mv "$repository" "$work/prior"
+mv "$work/next" "$repository"
+if ! flatpak update --user --noninteractive --assumeyes "$app_id" ||
+    [[ $(flatpak info --user --show-commit "$app_id") == "$installed" ]] ||
+    [[ $(flatpak info --user --show-origin "$app_id") != "$remote_name" ]]; then
+    echo 'MAKO-CI-0061: The existing Flatpak installation did not advance on the same remote' >&2
+    exit 1
+fi
+if ! dbus-run-session -- flatpak run --command=sh "$app_id" -ec '
+    grep -Fx "width = 90" "$XDG_CONFIG_HOME/mako/config.toml"
+'; then
+    echo 'MAKO-CI-0062: The Flatpak update did not preserve the installed settings' >&2
+    exit 1
+fi
+echo 'Verified signed Flatpak installation, update and settings preservation'
+
+dbus-run-session -- bash -ec '
+    /usr/bin/python3 packaging/flatpak/test-watcher.py "$1/registrations" "$1/watcher-ready" &
+    trap "kill $! 2>/dev/null || true" EXIT
+    for _ in {1..50}; do
+        if [[ -f $1/watcher-ready ]]; then break; fi
+        sleep .1
+    done
+    xvfb-run -a -s "-screen 0 960x540x24 +extension COMPOSITE -nolisten tcp" \
+        bash packaging/appimage/smoke.sh x11 flatpak run "$2"
+    MAKO_SMOKE_COMPOSITOR=kwin bash packaging/appimage/smoke.sh wayland flatpak run --env=WAYLAND_DEBUG=client "$2"
+    if [[ ! -s $1/registrations ]] || [[ $(wc -l < "$1/registrations") -lt 2 ]]; then
+        echo "MAKO-CI-0063: The Flatpak tray did not register in both native sessions" >&2
+        exit 1
+    fi
+' -- "$work" "$app_id"
