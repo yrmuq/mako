@@ -64,7 +64,17 @@ if ! flatpak install --user --noninteractive --assumeyes "$work/Mako-x86_64.flat
     exit 1
 fi
 
-dbus-run-session -- bash -ec '
+mkdir "$work/host-config"
+cat > "$work/host-config/kdeglobals" <<'KDE'
+[General]
+font=DejaVu Sans,15,-1,5,50,0
+[Colors:Window]
+BackgroundNormal=12,23,34
+ForegroundNormal=250,250,250
+KDE
+XDG_CONFIG_HOME="$work/host-config" dbus-run-session -- bash -ec '
+    export MAKO_SMOKE_TRAY="$1/registrations"
+    touch "$MAKO_SMOKE_TRAY"
     /usr/bin/python3 packaging/flatpak/test-watcher.py "$1/registrations" "$1/watcher-ready" &
     trap "kill $! 2>/dev/null || true" EXIT
     for _ in {1..50}; do
@@ -72,8 +82,8 @@ dbus-run-session -- bash -ec '
         sleep .1
     done
     xvfb-run -a -s "-screen 0 960x540x24 +extension COMPOSITE -nolisten tcp" \
-        bash packaging/appimage/smoke.sh x11 flatpak run "$2"
-    MAKO_SMOKE_COMPOSITOR=kwin bash packaging/appimage/smoke.sh wayland flatpak run --env=WAYLAND_DEBUG=client "$2"
+        bash packaging/appimage/smoke.sh x11 flatpak run "$2" --settings
+    MAKO_SMOKE_COMPOSITOR=kwin bash packaging/appimage/smoke.sh wayland flatpak run --env=WAYLAND_DEBUG=client "$2" --settings
     if [[ ! -s $1/registrations ]] || [[ $(wc -l < "$1/registrations") -lt 2 ]]; then
         echo "MAKO-CI-0063: The Flatpak tray did not register in both native sessions" >&2
         exit 1

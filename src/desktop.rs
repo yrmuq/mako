@@ -15,6 +15,7 @@ use slint::{
 };
 
 use crate::about::LogoTaps;
+use crate::appearance::Appearance;
 use crate::config::{InputMode, LanguagePref, PrecipitationMode, Settings, ThemePref};
 use crate::game::{Command, Startup, TestEvent};
 use crate::i18n::{Catalog, ID_NAME, ID_QUIT};
@@ -192,22 +193,25 @@ impl TrayIcons {
     }
 
     fn apply(&self, popup: &Popup) {
-        if let Some(icon) = &self.configure {
-            popup.set_configure_icon(icon.image.clone());
-            popup.set_tint_configure(icon.tint);
-        }
-        if let Some(icon) = &self.pin {
-            popup.set_pin_icon(icon.image.clone());
-            popup.set_tint_pin(icon.tint);
-        }
-        if let Some(icon) = &self.add {
-            popup.set_add_icon(icon.image.clone());
-            popup.set_tint_add(icon.tint);
-        }
-        if let Some(icon) = &self.remove {
-            popup.set_remove_icon(icon.image.clone());
-            popup.set_tint_remove(icon.tint);
-        }
+        let fallback = |data: &[u8]| Image::load_from_svg_data(data).unwrap_or_default();
+        let image = |icon: &Option<icons::Icon>, default: Image| {
+            icon.as_ref().map_or(default, |icon| icon.image.clone())
+        };
+        let tint = |icon: &Option<icons::Icon>| icon.as_ref().is_none_or(|icon| icon.tint);
+        popup.set_configure_icon(image(
+            &self.configure,
+            fallback(include_bytes!("../ui/icons/configure.svg")),
+        ));
+        popup.set_pin_icon(image(
+            &self.pin,
+            fallback(include_bytes!("../ui/icons/window-pin.svg")),
+        ));
+        popup.set_add_icon(image(&self.add, Image::default()));
+        popup.set_remove_icon(image(&self.remove, Image::default()));
+        popup.set_tint_configure(tint(&self.configure));
+        popup.set_tint_pin(tint(&self.pin));
+        popup.set_tint_add(tint(&self.add));
+        popup.set_tint_remove(tint(&self.remove));
     }
 }
 
@@ -217,7 +221,7 @@ struct Desktop {
     session: Session,
     config: Settings,
     weather: Weather,
-    dark: bool,
+    appearance: Appearance,
     catalog: Catalog,
     entries: Vec<Entry>,
     counts: HashMap<String, i32>,
@@ -618,20 +622,26 @@ impl Desktop {
             let theme = icons::Theme::load();
             if theme != self.tray_icons.theme {
                 self.tray_icons = TrayIcons::load(theme);
+                if let Some(popup) = &self.popup {
+                    self.tray_icons.apply(popup);
+                }
             }
         }
     }
 
     fn sync_theme(&mut self) {
-        let dark = self.config.dark();
-        if self.dark != dark {
-            self.dark = dark;
+        let appearance = Appearance::load(self.config.theme);
+        if appearance == self.appearance {
+            return;
+        }
+        if appearance.dark != self.appearance.dark {
             if let Some(tray) = &self.tray {
-                let icon = tray_icon(dark);
+                let icon = tray_icon(appearance.dark);
                 tray.update(|tray| tray.icon = icon);
             }
-            self.refresh_style();
         }
+        self.appearance = appearance;
+        self.refresh_style();
     }
 
     fn schedule_save(&mut self) {
@@ -690,7 +700,7 @@ impl Desktop {
         popup.set_reveal(0.0);
         self.tray_icons.apply(&popup);
         popup.set_rows(model(self.favorite_rows()));
-        style_popup(&popup, self.translations(), self.config.dark());
+        style_popup(&popup, self.translations(), &self.appearance);
         let tx = self.action_tx.clone();
         popup.on_configure(move |chibis| {
             let _ = tx.send(Action::Configure(chibis));
@@ -967,14 +977,13 @@ impl Desktop {
 
     fn refresh_style(&self) {
         let strings = self.translations();
-        let dark = self.dark;
         if let Some(popup) = &self.popup {
-            style_popup(popup, strings.clone(), dark);
+            style_popup(popup, strings.clone(), &self.appearance);
         }
         if let Some(window) = &self.window {
             window.global::<Translations>().set_strings(strings);
-            style(&window.global::<Breeze>(), dark);
-            window.set_dark(dark);
+            style(&window.global::<Breeze>(), &self.appearance);
+            window.set_dark(self.appearance.dark);
         }
     }
 
@@ -1004,27 +1013,25 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::from(Rc::new(VecModel::from(items)))
 }
 
-fn style_popup(popup: &Popup, strings: ModelRc<SharedString>, dark: bool) {
+fn style_popup(popup: &Popup, strings: ModelRc<SharedString>, appearance: &Appearance) {
     popup.global::<Translations>().set_strings(strings);
-    style(&popup.global::<Breeze>(), dark);
-    popup.set_dark(dark);
+    style(&popup.global::<Breeze>(), appearance);
+    popup.set_dark(appearance.dark);
 }
 
-fn style(breeze: &Breeze<'_>, dark: bool) {
-    use slint::Color;
-    let [window, button, hover, fg, inactive, frame] = if dark {
-        [0x232629, 0x31363b, 0x3b4248, 0xfcfcfc, 0xa1a9b1, 0x4a5158]
-    } else {
-        [0xeff0f1, 0xfcfcfc, 0xf6f6f7, 0x232629, 0x707d8a, 0xc6c8c9]
-    }
-    .map(|rgb| Color::from_argb_encoded(0xff000000 | rgb));
-    breeze.set_dark(dark);
-    breeze.set_window(window);
-    breeze.set_button(button);
-    breeze.set_button_hover(hover);
-    breeze.set_fg(fg);
-    breeze.set_inactive(inactive);
-    breeze.set_frame(frame);
+fn style(breeze: &Breeze<'_>, appearance: &Appearance) {
+    let color = |rgb| slint::Color::from_argb_encoded(0xff000000 | rgb);
+    breeze.set_window(color(appearance.window));
+    breeze.set_button(color(appearance.button));
+    breeze.set_button_hover(color(appearance.hover));
+    breeze.set_fg(color(appearance.text));
+    breeze.set_inactive(color(appearance.inactive));
+    breeze.set_frame(color(appearance.frame));
+    breeze.set_selection(color(appearance.accent));
+    breeze.set_selection_fg(color(appearance.accent_text));
+    breeze.set_outline(color(appearance.accent));
+    breeze.set_font_family(appearance.font_family.as_str().into());
+    breeze.set_font_size(appearance.font_size);
 }
 
 fn window_attributes(
@@ -1165,11 +1172,11 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         .collect();
     let (tx, rx) = mpsc::channel();
     let (commands, game_rx) = mpsc::channel();
-    let dark = config.dark();
+    let appearance = Appearance::load(config.theme);
     let tray = Tray {
         tx: tx.clone(),
         labels: [catalog.text(16).into(), catalog.text(ID_QUIT).into()],
-        icon: tray_icon(dark),
+        icon: tray_icon(appearance.dark),
     };
     let tray = match tray
         .disable_dbus_name(std::env::var_os("FLATPAK_ID").is_some())
@@ -1216,7 +1223,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         session,
         config,
         weather,
-        dark,
+        appearance,
         catalog,
         entries,
         counts,

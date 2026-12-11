@@ -3,6 +3,7 @@
 
 mod about;
 mod app;
+mod appearance;
 mod combat;
 mod config;
 mod desktop;

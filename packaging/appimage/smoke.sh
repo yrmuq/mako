@@ -28,6 +28,49 @@ fi
 export APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 
+activate_tray() {
+    local watcher="$MAKO_SMOKE_TRAY" registrations="$1" service
+    for _ in {1..80}; do
+        if [[ $(wc -l < "$watcher") -gt "$registrations" ]]; then
+            service=$(tail -n 1 "$watcher")
+            gdbus call --session --dest "$service" --object-path /StatusNotifierItem \
+                --method org.kde.StatusNotifierItem.Activate 800 500 >/dev/null
+            return
+        fi
+        sleep .1
+    done
+    echo 'MAKO-CI-0063: The Flatpak tray did not register before activation' >&2
+    return 1
+}
+
+verify_x11_ui() {
+    local settings="$1" geometry pixel
+    xdotool windowsize "$settings" 420 300
+    for _ in {1..40}; do
+        geometry=$(xwininfo -id "$settings")
+        if grep -Fq 'Width: 420' <<< "$geometry" && grep -Fq 'Height: 300' <<< "$geometry"; then
+            break
+        fi
+        sleep .1
+    done
+    grep -Fq 'Width: 420' <<< "$geometry" && grep -Fq 'Height: 300' <<< "$geometry" || return 1
+    for _ in {1..40}; do
+        pixel=$(import -window "$settings" -format '%[hex:p{4,70}]' info:)
+        if [[ "${pixel^^}" == 0C1722* ]]; then
+            echo 'Verified resizable settings and host KDE colors in X11'
+            return 0
+        fi
+        sleep .1
+    done
+    echo "MAKO-CI-0065: Settings used unexpected KDE background pixel $pixel" >&2
+    return 1
+}
+
+registrations=0
+if [[ -n ${MAKO_SMOKE_TRAY:-} ]]; then
+    registrations=$(wc -l < "$MAKO_SMOKE_TRAY")
+fi
+
 case "$mode" in
     x11)
         unset WAYLAND_DISPLAY
@@ -36,8 +79,30 @@ case "$mode" in
         app=$!
         for _ in {1..100}; do
             kill -0 "$app" 2>/dev/null || break
-            if xwininfo -root -tree > "$scratch/windows" &&
-                awk '/"mako".*[0-9]+x[0-9]+/ { found = 1 } END { exit !found }' "$scratch/windows"; then
+            xwininfo -root -tree > "$scratch/windows"
+            if [[ -n ${MAKO_SMOKE_TRAY:-} ]]; then
+                settings=$(awk '/"mako":/ {
+                    for (i = 1; i <= NF; i++) {
+                        if ($i ~ /^[0-9]+x[0-9]+[+-]/) {
+                            split($i, size, /x|[+-]/)
+                            if (size[1] >= 360 && size[2] >= 260) { print $1; exit }
+                        }
+                    }
+                }' "$scratch/windows")
+                if [[ -n "$settings" ]]; then
+                    verify_x11_ui "$settings"
+                    activate_tray "$registrations"
+                    for _ in {1..40}; do
+                        xwininfo -root -tree > "$scratch/windows"
+                        if grep -Eq '"mako-popup".*[0-9]+x[0-9]+' "$scratch/windows"; then
+                            echo 'Verified native X11 settings and tray panel'
+                            exit 0
+                        fi
+                        sleep .1
+                    done
+                    break
+                fi
+            elif awk '/"mako".*[0-9]+x[0-9]+/ { found = 1 } END { exit !found }' "$scratch/windows"; then
                 echo 'Verified native X11 mako window'
                 exit 0
             fi
@@ -78,6 +143,18 @@ CONF
                 kill -0 "$app" 2>/dev/null || break
                 if grep -Eq 'get_layer_surface\(.*"mako"' "$scratch/app.log" &&
                     grep -Eq 'wl_surface[@#].*attach\(wl_buffer[@#]' "$scratch/app.log"; then
+                    if [[ -n ${MAKO_SMOKE_TRAY:-} ]]; then
+                        grep -Eq 'xdg_toplevel[@#].*set_title\("mako"\)' "$scratch/app.log" || { sleep .25; continue; }
+                        activate_tray "$registrations"
+                        for _ in {1..40}; do
+                            if grep -Eq 'xdg_toplevel[@#].*set_title\("mako-popup"\)' "$scratch/app.log"; then
+                                echo 'Verified native Wayland settings and tray panel'
+                                exit 0
+                            fi
+                            sleep .1
+                        done
+                        break
+                    fi
                     echo 'Verified native Wayland mako layer surface'
                     exit 0
                 fi
