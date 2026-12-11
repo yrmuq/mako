@@ -30,11 +30,12 @@ if [ "${MAKO_DRAFT_FLATPAK:-false}" = true ]; then
     set -- "$@" Mako-x86_64.flatpak
 fi
 asset_names=$(printf '%s\n' "$@" | jq -Rsc 'split("\n")[:-1]')
-(cd dist && gh release upload dev "$@" --repo "$repo" --clobber)
+# GitHub treats asset names that differ only by case as duplicates.
 extra=$(gh api "repos/$repo/releases/$id/assets" --jq ".[] | select(.name as \$name | $asset_names | index(\$name) | not) | .id")
 for asset in $extra; do
     gh api -X DELETE "repos/$repo/releases/assets/$asset"
 done
+(cd dist && gh release upload dev "$@" --repo "$repo" --clobber)
 test "$(gh api "repos/$repo/releases/$id" --jq 'select(.draft and (.prerelease | not)) | .target_commitish')" = "$commit"
 for name in "$@"; do
     expected=$(sha256sum "dist/$name" | cut -d ' ' -f1)
