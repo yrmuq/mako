@@ -19,9 +19,12 @@ if flatpak info --user "$app_id" >/dev/null 2>&1 || [[ -e "$HOME/.var/app/$app_i
     exit 1
 fi
 previous="$work/Mako-x86_64.flatpak"
-curl --fail --location --retry 3 https://api.github.com/repos/yrmuq/mako/releases/latest -o "$work/latest.json"
-url=$(jq -er '.assets[] | select(.name=="Mako-x86_64.flatpak") | .browser_download_url' "$work/latest.json")
-digest=$(jq -er '.assets[] | select(.name=="Mako-x86_64.flatpak") | .digest' "$work/latest.json")
+metadata=${2:-"$work/latest.json"}
+if [[ -z ${2:-} ]]; then
+    curl --fail --location --retry 3 https://api.github.com/repos/yrmuq/mako/releases/latest -o "$metadata"
+fi
+url=$(jq -er '.assets[] | select(.name=="Mako-x86_64.flatpak") | .browser_download_url' "$metadata")
+digest=$(jq -er '.assets[] | select(.name=="Mako-x86_64.flatpak") | .digest' "$metadata")
 [[ $url == https://github.com/yrmuq/mako/releases/download/v*/Mako-x86_64.flatpak ]]
 curl --fail --location --retry 3 "$url" -o "$previous"
 [[ $digest == "sha256:$(sha256sum "$previous" | cut -d " " -f1)" ]] || {

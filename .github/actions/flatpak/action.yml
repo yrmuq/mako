@@ -3,6 +3,11 @@ description: Export the x86_64 Flatpak and test signed installation, upgrade and
 runs:
   using: composite
   steps:
+    - name: Read the stable release metadata for the upgrade check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh api repos/yrmuq/mako/releases/latest > "$RUNNER_TEMP/mako-stable.json"
     - name: Prepare Flatpak on the runner
       shell: bash
       run: |
@@ -17,6 +22,6 @@ runs:
     - name: Verify the package and prepare the unsigned export
       shell: bash
       run: |
-        bash packaging/flatpak/check.sh "$RUNNER_TEMP/mako-flatpak/repo"
+        bash packaging/flatpak/check.sh "$RUNNER_TEMP/mako-flatpak/repo" "$RUNNER_TEMP/mako-stable.json"
         mkdir -p dist
         tar -C "$RUNNER_TEMP/mako-flatpak" -cf dist/mako-flatpak-repository.tar repo
