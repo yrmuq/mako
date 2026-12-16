@@ -28,7 +28,7 @@ use crate::world::{World, MAX_SNOWMEN, MAX_SNOW_WALLS};
 pub enum Command {
     Add(Pack),
     Remove(String),
-    Uninstall(String),
+    Uninstall(String, Box<dyn FnOnce(Result<(), crate::Fault>) + Send>),
     Appearance(Settings),
     Weather(crate::weather::Kind),
     Visit(Kind),
@@ -76,6 +76,8 @@ struct CollisionBody {
 }
 
 struct OrdinaryScene {
+    snow: Snow,
+    width: u32,
     pets: Vec<Instance>,
     interactions: Interactions,
     snowmen: [SnowmanMotion; MAX_SNOWMEN],
@@ -206,12 +208,19 @@ impl Game {
                 Ok(Command::Test(event)) => self.test_event(event),
                 Ok(Command::Weather(kind)) => {
                     self.snow.set_weather(kind);
+                    if let Some(scene) = &mut self.ordinary {
+                        scene.snow.set_weather(kind);
+                    }
                     self.tick_snow(0.0, self.width);
                 }
                 Ok(Command::Appearance(settings)) => {
                     self.appearance(settings);
                 }
-                Ok(Command::Uninstall(id)) => {
+                Ok(Command::Uninstall(id, done)) => {
+                    if let Err(error) = self.world.uninstall(&id) {
+                        done(Err(error));
+                        continue;
+                    }
                     if self
                         .pets
                         .iter()
@@ -223,7 +232,7 @@ impl Game {
                     if let Some(scene) = &mut self.ordinary {
                         scene.pets.retain(|pet| pet.app.pack_id() != id);
                     }
-                    self.world.uninstall(&id);
+                    done(Ok(()));
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     self.world.checkpoint();
@@ -252,7 +261,10 @@ impl Game {
                 for pack in pets.iter().map(|pet| pet.app.pack()) {
                     self.add(pack);
                 }
+                let preview_snow = self.snow.preview();
                 self.ordinary = Some(OrdinaryScene {
+                    snow: std::mem::replace(&mut self.snow, preview_snow),
+                    width: self.width,
                     pets,
                     interactions: std::mem::replace(&mut self.interactions, Interactions::new()),
                     snowmen: std::mem::take(&mut self.snowman_motion),
@@ -269,10 +281,14 @@ impl Game {
                 self.world.stop_preview();
                 let scene = self.ordinary.take().expect("parked ordinary scene");
                 self.pets = scene.pets;
+                self.snow = scene.snow;
                 self.interactions = scene.interactions;
                 self.snowman_motion = scene.snowmen;
                 self.festive = scene.festive;
                 self.sled = scene.sled;
+                if scene.width != self.width {
+                    self.sled.clear(&mut self.pets);
+                }
                 self.ramps = scene.ramps;
                 self.visitors = scene.visitors;
                 self.gifts = scene.gifts;
@@ -310,7 +326,13 @@ impl Game {
     }
 
     pub fn set_sled_monitors(&mut self, monitors: Vec<(f32, f32)>) {
-        self.sled_monitors = monitors;
+        if self.sled_monitors != monitors {
+            self.sled.clear(&mut self.pets);
+            if let Some(scene) = &mut self.ordinary {
+                scene.sled.clear(&mut scene.pets);
+            }
+            self.sled_monitors = monitors;
+        }
     }
 
     pub fn scale(&self) -> u32 {
@@ -352,9 +374,19 @@ impl Game {
     }
 
     pub fn wants_frames(&self) -> bool {
-        self.snow.active()
+        !self.pets.is_empty()
             || self.snow.falling()
+            || self.sky.grab_at().is_some()
             || self.visitors.active()
+            || self.combat.moving()
+            || self.sled.moving()
+            || self.festive.moving()
+            || self.gifts.moving()
+            || self.interactions.moving()
+            || self
+                .snowman_motion
+                .iter()
+                .any(|m| matches!(m, SnowmanMotion::Held { .. } | SnowmanMotion::Falling(_)))
             || self
                 .sky
                 .wants_frames(!self.pets.is_empty(), self.world.star().is_some())
@@ -468,7 +500,7 @@ impl Game {
 
     pub fn prop_input_bounds(&self) -> impl Iterator<Item = Rect> + '_ {
         (0..MAX_SNOWMEN)
-            .filter_map(|slot| self.snowman_bounds(slot))
+            .flat_map(|slot| self.snowman_ink(slot))
             .chain((0..MAX_SNOW_WALLS).flat_map(|slot| self.wall_ink(slot)))
             .chain(self.festive.input_rects())
             .chain(self.visitors.input_rects())
@@ -490,6 +522,22 @@ impl Game {
                 self.width,
                 (self.room.floor - self.bottom).max(0.0),
             ))
+    }
+
+    fn snowman_ink(&self, slot: usize) -> impl Iterator<Item = Rect> + '_ {
+        self.world
+            .winter()
+            .snowman(slot)
+            .into_iter()
+            .flat_map(move |man| {
+                self.winter_art.snowman_ink(
+                    slot,
+                    man,
+                    self.width,
+                    (self.room.floor - self.bottom).max(0.0),
+                    self.snowman_motion[slot].lift(),
+                )
+            })
     }
 
     fn snowman_bounds(&self, slot: usize) -> Option<Rect> {
@@ -571,12 +619,11 @@ impl Game {
 
     fn try_mount(&mut self, cargo: Cargo, at: Point, floor: f32) -> bool {
         let winter = self.world.winter();
-        let wall = winter.walls.iter().enumerate().find_map(|(slot, wall)| {
-            let centre = wall.position * self.width as f32;
+        let wall = winter.walls.iter().enumerate().find_map(|(slot, _)| {
             let support = Support::Wall(slot);
             let platform = self.wall_platform(slot, floor)?;
             (self.interactions.wall_grounded(slot)
-                && (at.x - centre).abs() <= crate::ramps::HALF + 10.0
+                && (at.x - platform.x).abs() <= 30.0
                 && (platform.y - 38.0..=platform.y + 16.0).contains(&at.y)
                 && winter
                     .mounts
@@ -821,7 +868,7 @@ impl Game {
         if let Some(bob) = self.pets.last_mut() {
             let actor = &mut bob.app.pet;
             actor.x = drop.x.clamp(bob.app.room.left, bob.app.room.right);
-            actor.y = (drop.y + self.bottom).min(bob.app.room.floor);
+            actor.y = drop.y.min(bob.app.room.floor);
             actor.release(&bob.app.room, 0.0, 34.0);
         }
         if let Some(tx) = &self.bob_arrival {
@@ -1126,7 +1173,7 @@ impl Game {
             }
             if let Some(slot) = (0..MAX_SNOWMEN)
                 .rev()
-                .find(|&slot| self.snowman_bounds(slot).is_some_and(hit))
+                .find(|&slot| self.snowman_ink(slot).any(hit))
             {
                 let man = self.world.winter().snowman(slot).expect("drawn snowman");
                 let lift = self.snowman_motion[slot].lift();
@@ -1322,6 +1369,31 @@ mod tests {
             assert_eq!(game.world.chibis().len(), 2);
             assert_eq!(game.pets.len(), 2);
         }
+    }
+
+    #[test]
+    fn static_star_and_empty_scene_do_not_animate() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut startup = Startup::test(Pack::builtin());
+        startup.packs.clear();
+        startup.world.set_star(Some(0.5));
+        let mut game = Game::new(
+            crate::startup_room(960.0, 640.0),
+            Settings {
+                precipitation: crate::config::PrecipitationMode::Off,
+                ..Default::default()
+            },
+            startup,
+            rx,
+        );
+        game.tick_snow(0.0, 960);
+        game.tick(0.0);
+        assert!(game.overlay_images().next().is_some());
+        assert!(!game.wants_frames());
+        game.set_room(crate::startup_room(960.0, 640.0), 50.0);
+        game.discover_bob(Point::from_xy(240., 140.));
+        assert_eq!(game.pets[0].app.pet.y, 140.);
+        assert!(game.wants_frames());
     }
 
     #[test]
@@ -1693,6 +1765,7 @@ mod tests {
         game.tick(0.0);
 
         let top = Point::from_xy(480.0, floor - HEIGHT);
+        assert!(!game.try_mount(Cargo::Bag, Point::from_xy(525.0, top.y), floor));
         assert!(game.try_mount(Cargo::Bag, top, floor));
         assert!(!game.try_mount(Cargo::Snowman(0), top, floor));
         assert_eq!(game.world.winter().mounts.walls[0], Some(Cargo::Bag));

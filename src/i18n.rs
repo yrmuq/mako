@@ -78,6 +78,9 @@ impl Catalog {
             "MAKO-WEATHER-0004" => 106,
             "MAKO-WEATHER-0005" => 107,
             "MAKO-WEATHER-0006" => 108,
+            "MAKO-WORLD-0002" => 109,
+            "MAKO-PACK-0012" => 110,
+            "MAKO-UI-0009" => 111,
             _ => return error.to_string(),
         };
         format!("{} · {}", error.code, self.text(id))
@@ -89,19 +92,22 @@ pub fn system_code() -> &'static str {
         let Ok(value) = env::var(key) else {
             continue;
         };
-        for piece in value.split([':', ';']) {
-            let token = piece.trim();
-            if token.is_empty() || token == "C" || token == "POSIX" {
-                continue;
-            }
-            let lang = token.split(['_', '.', '@']).next().unwrap_or("");
-            if lang.eq_ignore_ascii_case("ru") {
-                return "ru";
-            }
-            return "en";
+        if let Some(code) = supported_locale(&value) {
+            return code;
         }
     }
     "en"
+}
+
+fn supported_locale(value: &str) -> Option<&'static str> {
+    value.split([':', ';']).find_map(|piece| {
+        let lang = piece.trim().split(['_', '.', '@']).next()?;
+        match lang.to_ascii_lowercase().as_str() {
+            "ru" => Some("ru"),
+            "en" | "c" | "posix" => Some("en"),
+            _ => None,
+        }
+    })
 }
 
 fn merge(english: Catalog, selected: Catalog) -> Catalog {
@@ -171,12 +177,12 @@ fn language_dirs() -> Vec<PathBuf> {
             dirs.push(path);
         }
     }
-    dirs.push(PathBuf::from("/usr/share/mako/languages"));
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
             dirs.push(dir.join("../share/mako/languages"));
         }
     }
+    dirs.push(PathBuf::from("/usr/share/mako/languages"));
     dirs
 }
 
@@ -246,9 +252,8 @@ mod tests {
 
     #[test]
     fn detects_russian_locale_form() {
-        // The function reads the process environment. The assertion documents the
-        // token rule used by `system_code` without changing the test process locale.
-        let token = "ru_RU.UTF-8".split(['_', '.', '@']).next().unwrap();
-        assert_eq!(token, "ru");
+        assert_eq!(supported_locale("de:ru_RU.UTF-8"), Some("ru"));
+        assert_eq!(supported_locale("en:ru"), Some("en"));
+        assert_eq!(supported_locale("fr"), None);
     }
 }

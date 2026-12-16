@@ -33,9 +33,17 @@ jobs:
           name: stable-source
           path: ${{ runner.temp }}/stable.bundle
           if-no-files-found: error
-  build:
+  scan:
     needs: prepare
     if: needs.prepare.outputs.tag != ''
+    uses: ./.github/workflows/trivy.yml
+    with:
+      source: ${{ needs.prepare.outputs.build }}
+      stable_bundle: true
+      release: true
+  build:
+    needs: [prepare, scan]
+    if: needs.prepare.outputs.tag != '' && needs.scan.outputs.source == needs.prepare.outputs.build
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:

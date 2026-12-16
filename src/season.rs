@@ -131,6 +131,32 @@ pub struct OverlayImage {
     pub ink: Vec<(i16, i16, u16)>,
 }
 
+impl OverlayImage {
+    pub fn hit_rows(
+        &self,
+        x: i32,
+        y: i32,
+        scale: u32,
+    ) -> impl Iterator<Item = tiny_skia::Rect> + '_ {
+        let scale = scale.max(1) as i32;
+        self.ink.iter().filter_map(move |&(left, row, width)| {
+            let py = y + i32::from(row);
+            if py.rem_euclid(scale) != scale / 2 {
+                return None;
+            }
+            let first = x + i32::from(left);
+            let start = (first + scale - 1 - scale / 2).div_euclid(scale);
+            let end = (first + i32::from(width) + scale - 1 - scale / 2).div_euclid(scale);
+            tiny_skia::Rect::from_xywh(
+                start as f32,
+                py.div_euclid(scale) as f32,
+                (end - start) as f32,
+                1.0,
+            )
+        })
+    }
+}
+
 impl From<Pixmap> for OverlayImage {
     fn from(pixmap: Pixmap) -> Self {
         let mut ink = Vec::new();
@@ -191,6 +217,13 @@ impl Snow {
 
     pub fn effective_date(&self) -> Date {
         self.effective_date
+    }
+
+    pub fn preview(&self) -> Self {
+        Self {
+            observed: self.observed,
+            ..Self::new()
+        }
     }
 
     pub fn set_date(&mut self, date: Option<Date>) {

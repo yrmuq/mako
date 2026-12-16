@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 
 from release import REPO, SHA, api, gh, outputs, paginated
-from security import confirm
+from security import compatibility, confirm
 
 PIN_BRANCH = "automation/mako-tool-pins"
 SECURITY_BRANCH = "automation/mako-security-fixes"
@@ -74,7 +74,7 @@ def cargo_majors(text):
     packages = tomllib.loads(text)["package"]
     for package in packages:
         key = (package["name"], package.get("source", "").split("#", 1)[0])
-        versions.setdefault(key, set()).add(major(package["version"]))
+        versions.setdefault(key, set()).add(compatibility(package["version"]))
     return versions
 
 
@@ -86,7 +86,7 @@ def direct_majors(text):
         for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
             for name, spec in section.get(kind, {}).items():
                 name, value = (name, spec) if isinstance(spec, str) else (spec.get("package", name), spec.get("version", ""))
-                versions.setdefault(name, set()).add(major(value))
+                versions.setdefault(name, set()).add(compatibility(value))
     return versions
 
 
@@ -100,6 +100,10 @@ def action_majors(text):
 def crosses_major(path, before, after):
     classify = {"Cargo.lock": cargo_majors, "Cargo.toml": direct_majors}.get(path, action_majors)
     old, new = classify(before), classify(after)
+    if path in MANIFESTS:
+        if before != after and any(None in values for values in (*old.values(), *new.values())):
+            return True
+        return old != new
     if WORKFLOW.fullmatch(path):
         old_unknown = {(name, ref) for name, ref, comment in ACTION.findall(before) if major(comment or ref) is None}
         new_unknown = {(name, ref) for name, ref, comment in ACTION.findall(after) if major(comment or ref) is None}

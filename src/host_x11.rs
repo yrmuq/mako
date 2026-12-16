@@ -50,40 +50,35 @@ pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) ->
     let colormap = conn.generate_id().map_err(x11)?;
     conn.create_colormap(ColormapAlloc::NONE, colormap, screen.root, visual)
         .map_err(x11)?;
-    let room = work_area(&conn, screen).unwrap_or_else(|| {
-        startup_room(
-            screen.width_in_pixels as f32,
-            screen.height_in_pixels as f32,
-        )
-    });
-    let floor = room.floor;
-    let mut game = Game::new(room, settings, startup, commands);
-    if let Some(monitors) = conn
-        .randr_get_monitors(screen.root, true)
-        .ok()
-        .and_then(|request| request.reply().ok())
-    {
-        game.set_sled_monitors(
-            monitors
-                .monitors
-                .into_iter()
-                .filter(|m| {
-                    m.width > 0
-                        && (f32::from(m.y)..=f32::from(m.y) + f32::from(m.height)).contains(&floor)
-                })
-                .map(|m| (f32::from(m.x), f32::from(m.x) + f32::from(m.width)))
-                .collect(),
-        );
-    }
+    let mut layout = Layout::query(&conn, screen)?;
+    let mut game = Game::new(layout.room(), settings, startup, commands);
+    game.set_sled_monitors(layout.spans());
+    let mut check_layout = Instant::now() + Duration::from_secs(1);
     let mut fullscreen = Fullscreen::new(Atoms::new(&conn).map_err(x11)?.reply().map_err(x11)?);
     let mut windows: HashMap<u64, PetWindow> = HashMap::new();
-    let mut snow = None;
+    let mut snow: Option<OverlayWindow> = None;
     let mut last = Instant::now();
     while !game.exit {
         game.commands();
+        if Instant::now() >= check_layout {
+            check_layout = Instant::now() + Duration::from_secs(1);
+            let next = Layout::query(&conn, screen)?;
+            if next != layout {
+                game.cancel_grab(|_, _| false);
+                game.set_room(next.room(), 0.0);
+                game.set_sled_monitors(next.spans());
+                if let Some(window) = snow.take() {
+                    conn.free_gc(window.gc).map_err(x11)?;
+                    conn.destroy_window(window.id).map_err(x11)?;
+                }
+                layout = next;
+            }
+        }
         let mode = game.input_mode();
         fullscreen.refresh(&conn, screen.root, mode);
-        game.cancel_grab(|x, y| fullscreen.accepts_at(mode, x, y));
+        game.cancel_grab(|x, y| {
+            fullscreen.accepts_at(mode, x + layout.left as f32, y + layout.origin_y(x) as f32)
+        });
         let removed: Vec<_> = windows
             .keys()
             .copied()
@@ -95,16 +90,17 @@ pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) ->
             conn.destroy_window(window.id).map_err(x11)?;
         }
         while let Some(event) = conn.poll_for_event().map_err(x11)? {
-            handle(&mut game, &fullscreen, event);
+            handle(&mut game, &fullscreen, &layout, event);
         }
         let now = Instant::now();
         let dt = now.saturating_duration_since(last).as_secs_f32();
-        game.tick_snow(dt, u32::from(screen.width_in_pixels));
+        game.tick_snow(dt, layout.width);
         game.tick(dt);
         last = now;
         if game.overlay_images().next().is_some() {
             if snow.is_none() {
-                let window = OverlayWindow::create(&conn, screen, visual, depth, colormap)?;
+                let window =
+                    OverlayWindow::create(&conn, screen, &layout, visual, depth, colormap)?;
                 if let Some(sibling) = game.pets.iter().find_map(|pet| windows.get(&pet.id)) {
                     conn.configure_window(
                         window.id,
@@ -117,12 +113,25 @@ pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) ->
                 snow = Some(window);
             }
             if let Some(window) = &mut snow {
-                let input = fullscreen.overlay_region(mode, game.prop_input_bounds());
+                let input = fullscreen.overlay_region(
+                    mode,
+                    game.prop_input_bounds()
+                        .filter_map(|rect| layout.translate(rect)),
+                );
                 if window.input != input {
                     input.apply(&conn, window.id).map_err(input_error)?;
                     window.input = input;
                 }
-                window.present(&conn, game.overlay_images())?;
+                window.present(
+                    &conn,
+                    game.overlay_images().map(|(x, y, image)| {
+                        (
+                            x + layout.left,
+                            y + layout.origin_y(x as f32 + image.width as f32 * 0.5),
+                            image,
+                        )
+                    }),
+                )?;
             }
         } else if let Some(window) = snow.take() {
             conn.free_gc(window.gc).map_err(x11)?;
@@ -131,12 +140,19 @@ pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) ->
         for pet in &mut game.pets {
             match windows.entry(pet.id) {
                 std::collections::hash_map::Entry::Occupied(mut entry) => {
-                    present(&conn, entry.get_mut(), &mut pet.app, &fullscreen, mode)?;
+                    present(
+                        &conn,
+                        entry.get_mut(),
+                        &mut pet.app,
+                        &fullscreen,
+                        mode,
+                        &layout,
+                    )?;
                 }
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     let mut window =
                         create_window(&conn, screen, visual, depth, colormap, &pet.app)?;
-                    present(&conn, &mut window, &mut pet.app, &fullscreen, mode)?;
+                    present(&conn, &mut window, &mut pet.app, &fullscreen, mode, &layout)?;
                     conn.map_window(window.id).map_err(x11)?;
                     entry.insert(window);
                 }
@@ -199,19 +215,22 @@ fn present(
     app: &mut App,
     fullscreen: &Fullscreen,
     mode: crate::config::InputMode,
+    layout: &Layout,
 ) -> Result<(), Fault> {
     app.prepare();
     let frame = app.render();
+    let x = app.origin_x + layout.left;
+    let y = app.origin_y + layout.origin_y(app.pet.x);
     conn.configure_window(
         window.id,
         &ConfigureWindowAux::new()
-            .x(app.origin_x)
-            .y(app.origin_y)
+            .x(x)
+            .y(y)
             .width(frame.width)
             .height(frame.height),
     )
     .map_err(x11)?;
-    let input = fullscreen.chibi_region(mode, app.origin_x, app.origin_y, &frame);
+    let input = fullscreen.chibi_region(mode, x, y, &frame);
     if window.input != input {
         input.apply(conn, window.id).map_err(input_error)?;
         window.input = input;
@@ -254,7 +273,11 @@ fn put_bgra(
     Ok(())
 }
 
-fn handle(game: &mut Game, fullscreen: &Fullscreen, event: Event) {
+fn handle(game: &mut Game, fullscreen: &Fullscreen, layout: &Layout, event: Event) {
+    let point = |game: &mut Game, x: i16, y: i16, kind: Pointer| {
+        let local = x as f32 - layout.left as f32;
+        game.pointer(local, y as f32 - layout.origin_y(local) as f32, kind);
+    };
     match event {
         Event::ButtonPress(event)
             if event.detail == 1
@@ -264,14 +287,12 @@ fn handle(game: &mut Game, fullscreen: &Fullscreen, event: Event) {
                     f32::from(event.root_y),
                 ) =>
         {
-            game.pointer(event.root_x as f32, event.root_y as f32, Pointer::LeftDown)
+            point(game, event.root_x, event.root_y, Pointer::LeftDown)
         }
         Event::ButtonRelease(event) if event.detail == 1 => {
-            game.pointer(event.root_x as f32, event.root_y as f32, Pointer::LeftUp)
+            point(game, event.root_x, event.root_y, Pointer::LeftUp)
         }
-        Event::MotionNotify(event) => {
-            game.pointer(event.root_x as f32, event.root_y as f32, Pointer::Motion)
-        }
+        Event::MotionNotify(event) => point(game, event.root_x, event.root_y, Pointer::Motion),
         _ => {}
     }
 }
@@ -280,6 +301,7 @@ impl OverlayWindow {
     fn create(
         conn: &impl Connection,
         screen: &Screen,
+        layout: &Layout,
         visual: u32,
         depth: u8,
         colormap: u32,
@@ -292,8 +314,8 @@ impl OverlayWindow {
             screen.root,
             0,
             0,
-            screen.width_in_pixels,
-            screen.height_in_pixels,
+            layout.root_width,
+            layout.root_height,
             0,
             WindowClass::INPUT_OUTPUT,
             visual,
@@ -354,38 +376,191 @@ impl OverlayWindow {
             &ink,
         )
         .map_err(x11)?;
-        for (x, y, image) in visible {
+        let layers: Vec<_> = visible.collect();
+        let mut scratch = Vec::new();
+        for (i, &(x, y, image)) in layers.iter().enumerate() {
             let rect = Rectangle {
                 x: x as i16,
                 y: y as i16,
                 width: image.width as u16,
                 height: image.height as u16,
             };
-            put_bgra(conn, self.id, self.gc, rect, &image.bgra)?;
+            let bytes = composite(&layers[..i], (x, y, image), &mut scratch);
+            put_bgra(conn, self.id, self.gc, rect, bytes)?;
             self.shown.push(rect);
         }
         Ok(())
     }
 }
 
-fn work_area(conn: &impl Connection, screen: &Screen) -> Option<crate::sim::Room> {
-    let atom = conn
-        .intern_atom(false, b"_NET_WORKAREA")
-        .ok()?
-        .reply()
-        .ok()?
-        .atom;
-    let reply = conn
-        .get_property(false, screen.root, atom, AtomEnum::CARDINAL, 0, 16)
-        .ok()?
-        .reply()
-        .ok()?;
-    let values = reply.value32()?.collect::<Vec<_>>();
-    if values.len() < 4 {
-        return None;
+// PutImage replaces a rectangle. Reconstruct the background where layers overlap.
+fn composite<'a>(
+    below: &[(i32, i32, &OverlayImage)],
+    top: (i32, i32, &'a OverlayImage),
+    scratch: &'a mut Vec<u8>,
+) -> &'a [u8] {
+    let (x, y, image) = top;
+    let mut overlapping = false;
+    for &(left, up, other) in below {
+        if left >= x + image.width as i32
+            || up >= y + image.height as i32
+            || left + other.width as i32 <= x
+            || up + other.height as i32 <= y
+        {
+            continue;
+        }
+        if !overlapping {
+            scratch.clear();
+            scratch.resize(image.bgra.len(), 0);
+            overlapping = true;
+        }
+        crate::host_wayland::blit(
+            scratch,
+            image.width,
+            image.height,
+            &other.bgra,
+            other.width,
+            other.height,
+            left - x,
+            up - y,
+        );
     }
-    let bottom_edge = values[1].saturating_add(values[3]);
-    Some(startup_room(values[2] as f32, bottom_edge as f32))
+    if !overlapping {
+        return &image.bgra;
+    }
+    crate::host_wayland::blit(
+        scratch,
+        image.width,
+        image.height,
+        &image.bgra,
+        image.width,
+        image.height,
+        0,
+        0,
+    );
+    scratch
+}
+
+#[derive(PartialEq, Debug)]
+struct Layout {
+    root_width: u16,
+    root_height: u16,
+    left: i32,
+    width: u32,
+    height: u32,
+    top: i32,
+    // Horizontal spans in scene coordinates, with their floor in root coordinates.
+    monitors: Vec<(i32, i32, i32)>,
+}
+
+impl Layout {
+    fn query(conn: &impl Connection, screen: &Screen) -> Result<Self, Fault> {
+        let root = conn
+            .get_geometry(screen.root)
+            .map_err(x11)?
+            .reply()
+            .map_err(x11)?;
+        let property = |name: &[u8], offset: u32, len: u32| -> Option<Vec<u32>> {
+            let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
+            if atom == 0 {
+                return None;
+            }
+            let reply = conn
+                .get_property(false, screen.root, atom, AtomEnum::CARDINAL, offset, len)
+                .ok()?
+                .reply()
+                .ok()?;
+            let values = reply.value32()?.collect();
+            Some(values)
+        };
+        let desktop = property(b"_NET_CURRENT_DESKTOP", 0, 1)
+            .and_then(|v| v.first().copied())
+            .unwrap_or_default();
+        let area = property(b"_NET_WORKAREA", desktop.saturating_mul(4), 4)
+            .and_then(|v| v.try_into().ok());
+        let outputs = conn
+            .randr_get_monitors(screen.root, true)
+            .ok()
+            .and_then(|q| q.reply().ok())
+            .map(|r| {
+                r.monitors
+                    .into_iter()
+                    .map(|m| {
+                        (
+                            i32::from(m.x),
+                            i32::from(m.x) + i32::from(m.width),
+                            i32::from(m.y) + i32::from(m.height),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Self::new(root.width, root.height, area, outputs))
+    }
+
+    fn new(
+        root_width: u16,
+        root_height: u16,
+        area: Option<[u32; 4]>,
+        outputs: Vec<(i32, i32, i32)>,
+    ) -> Self {
+        let w = u32::from(root_width);
+        let h = u32::from(root_height);
+        let [x, y, width, height] = area
+            .filter(|&[x, y, a, b]| x < w && y < h && a > 0 && b > 0)
+            .unwrap_or([0, 0, w, h]);
+        let width = width.min(w - x);
+        let height = height.min(h - y);
+        let left = x as i32;
+        let top = y as i32;
+        let mut monitors: Vec<_> = outputs
+            .into_iter()
+            .filter_map(|(a, b, floor)| {
+                let a = (a - left).max(0);
+                let b = (b - left).min(width as i32);
+                (a < b && floor > top).then_some((a, b, floor.min(top + height as i32)))
+            })
+            .collect();
+        monitors.sort_unstable();
+        Self {
+            root_width,
+            root_height,
+            left,
+            width,
+            height,
+            top,
+            monitors,
+        }
+    }
+
+    fn room(&self) -> crate::sim::Room {
+        startup_room(self.width as f32, self.height as f32)
+    }
+
+    fn spans(&self) -> Vec<(f32, f32)> {
+        self.monitors
+            .iter()
+            .map(|&(a, b, _)| (a as f32, b as f32))
+            .collect()
+    }
+
+    fn origin_y(&self, x: f32) -> i32 {
+        self.monitors
+            .iter()
+            .filter(|&&(a, b, _)| x >= a as f32 && x < b as f32)
+            .map(|&(_, _, bottom)| bottom - self.height as i32)
+            .max()
+            .unwrap_or(self.top)
+    }
+
+    fn translate(&self, rect: tiny_skia::Rect) -> Option<tiny_skia::Rect> {
+        tiny_skia::Rect::from_xywh(
+            rect.left() + self.left as f32,
+            rect.top() + self.origin_y(rect.left() + rect.width() / 2.0) as f32,
+            rect.width(),
+            rect.height(),
+        )
+    }
 }
 
 fn set_title(conn: &impl Connection, window: u32) -> Result<(), Fault> {
@@ -457,4 +632,38 @@ fn input_error(error: impl std::fmt::Display) -> Fault {
         "MAKO-X11-0003",
         format!("Could not update the X11 input region: {error}"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn side_panel_and_shorter_output() {
+        let l = Layout::new(
+            3200,
+            1080,
+            Some([40, 20, 3160, 1020]),
+            vec![(0, 1920, 1080), (1920, 3200, 900)],
+        );
+        assert_eq!(l.spans(), [(0., 1880.), (1880., 3160.)]);
+        assert_eq!(l.origin_y(1400.) + 1020, 1040);
+        assert_eq!(l.origin_y(2000.) + 1020, 900);
+        assert_eq!(l.left, 40);
+    }
+
+    #[test]
+    fn transparent_pixels_preserve_underlying_art() {
+        let image = |bgra| OverlayImage {
+            width: 2,
+            height: 1,
+            bgra,
+            ink: vec![],
+        };
+        let lower = image(vec![255, 0, 0, 255, 255, 0, 0, 255]);
+        let top = image(vec![0, 0, 0, 0, 0, 0, 128, 128]);
+        assert_eq!(
+            composite(&[(0, 0, &lower)], (0, 0, &top), &mut vec![]),
+            [255, 0, 0, 255, 127, 0, 128, 255]
+        );
+    }
 }

@@ -9,7 +9,7 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from changes import program_changed
+from changes import program_changed, program_file
 from version import number, write_version
 
 WEEK = timedelta(days=7)
@@ -139,8 +139,8 @@ def stable(merge, bundle):
         return
     previous = max(set(stable_releases()) & set(tags("v*", "--merged", parents[0])),
                    key=number, default="")
-    if not program_changed(parents[0], parents[1], release=True) or not program_changed(
-            previous or os.environ.get("BEFORE"), merge, release=True):
+    if not program_changed(parents[0], parents[1]) or not program_changed(
+            previous or os.environ.get("BEFORE"), merge):
         print("Skipping a merge without releasable program changes")
         return
     check_gate(parents[1])
@@ -156,6 +156,26 @@ def stable(merge, bundle):
     git("branch", "mako-stable-build", build)
     git("bundle", "create", bundle, "refs/heads/mako-stable-build", "^" + merge)
     outputs(tag=tag, build=build)
+
+
+def weekly_eligible(previous, source):
+    # A feature merge can precede the cutoff even when its release never finished.
+    for commit in git("rev-list", "--first-parent", f"{previous}..{source}").splitlines():
+        paths = {p for p in git("diff", "--no-renames", "--name-only", f"{commit}^", commit).splitlines()
+                 if program_file(p)}
+        if not paths:
+            continue
+        if not paths <= {"Cargo.toml", "Cargo.lock", "packaging/ci/rust-version",
+                         "packaging/flatpak/io.github.yrmuq.mako.yml", "packaging/appimage/build.sh"}:
+            return False
+        prs = api(f"commits/{commit}/pulls")
+        if not any(pr.get("merged_at") and pr["merge_commit_sha"] == commit and pr["base"]["ref"] == "main"
+                   and (pr["user"]["login"] in {"dependabot[bot]", "renovate[bot]"}
+                        or (pr["user"]["login"] == "github-actions[bot]" and
+                            pr["head"]["ref"] in {"automation/mako-tool-pins", "automation/mako-security-fixes"}))
+                   for pr in prs):
+            return False
+    return True
 
 
 def weekly():
@@ -180,12 +200,19 @@ def weekly():
         if not is_ancestor(previous, source):
             print("The latest stable release already covers this cutoff or is newer than its snapshot")
             return
-        if not program_changed(previous, source, release=True):
+        if not program_changed(previous, source):
             print("No releasable program changes at the cutoff")
+            return
+        if not weekly_eligible(previous, source):
+            print("Skipping weekly patch: unpublished features or unverified changes")
             return
         used = set(stable_releases()) | {tag for tag in tags("v*") if re.fullmatch(r"v\d+\.\d+\.\d+", tag)}
         for tag in tags(RESERVATION + "*"):
-            used.add(json.loads(git("for-each-ref", "--format=%(contents)", f"refs/tags/{tag}"))["version"])
+            allocated = json.loads(git("for-each-ref", "--format=%(contents)", f"refs/tags/{tag}"))["version"]
+            if not tags(PUBLISHED + tag.removeprefix(RESERVATION)) and number(allocated) > number(previous):
+                print("An earlier weekly reservation is still pending")
+                return
+            used.add(allocated)
         version = next_patch(number(previous), used)
         build = version_commit(source, version)
         git("-c", "user.name=github-actions[bot]",
@@ -228,6 +255,8 @@ def weekly_token():
 
 
 def verify_release_source(source, build, tag):
+    if tags(tag) and git("rev-parse", f"{tag}^{{commit}}") != build:
+        raise SystemExit("MAKO-CI-0041: The release tag already points to a different commit")
     if git("rev-parse", f"{build}^") != source:
         raise SystemExit("MAKO-CI-0051: The release build does not match the verified source")
     latest = latest_stable()
@@ -254,6 +283,9 @@ def publish_version(source, build, tag, *, token=None):
 
 def weekly_ready(source, tag, previous):
     latest = latest_stable()
+    if latest != tag and not weekly_eligible(previous, source):
+        print("Weekly reservation contains unverified changes")
+        return False
     if latest not in {previous, tag}:
         print("The stable release changed after the weekly reservation")
         return False

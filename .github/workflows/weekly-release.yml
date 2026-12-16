@@ -37,7 +37,7 @@ jobs:
     if: needs.reserve.outputs.source != ''
     uses: ./.github/workflows/trivy.yml
     with:
-      source: ${{ needs.reserve.outputs.source }}
+      source: ${{ needs.reserve.outputs.build }}
       release: true
   build:
     needs: [reserve, scan]
@@ -62,7 +62,7 @@ jobs:
           SOURCE: ${{ needs.reserve.outputs.source }}
         run: |
           test "$(git rev-parse HEAD^)" = "$SOURCE"
-          test "$(cat "$RUNNER_TEMP/scan-report/source")" = "$SOURCE"
+          test "$(cat "$RUNNER_TEMP/scan-report/source")" = "$(git rev-parse HEAD)"
           test "$(cat "$RUNNER_TEMP/scan-report/purpose")" = release
       - uses: ./.github/actions/build
       - uses: ./.github/actions/flatpak

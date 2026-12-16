@@ -13,6 +13,9 @@ on:
         default: false
   workflow_call:
     inputs:
+      stable_bundle:
+        type: boolean
+        default: false
       source:
         type: string
       release:
@@ -64,9 +67,26 @@ jobs:
           echo "sha=$REQUESTED" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.target.outputs.sha }}
+          ref: ${{ inputs.stable_bundle && github.sha || steps.target.outputs.sha }}
+          fetch-depth: ${{ inputs.stable_bundle && '0' || '1' }}
           path: target
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.stable_bundle
+        with:
+          name: stable-source
+          path: ${{ runner.temp }}
+      - name: Check out the exact version commit from the stable bundle
+        if: inputs.stable_bundle
+        working-directory: target
+        env:
+          BUILD: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git fetch "$RUNNER_TEMP/stable.bundle" refs/heads/mako-stable-build
+          test "$(git rev-parse FETCH_HEAD)" = "$BUILD"
+          test "$(git rev-parse "$BUILD^")" = "$GITHUB_SHA"
+          git checkout --detach "$BUILD"
       - name: Prepare the scan inventory
         env:
           SOURCE_SHA: ${{ steps.target.outputs.sha }}

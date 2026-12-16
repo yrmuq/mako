@@ -13,7 +13,24 @@ signer=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" { pri
 gpg --batch --export "$signer" > "$work/key.gpg"
 repository="$work/repo"
 ostree --repo="$repository" init --mode=archive
-commit_flatpak "$signer" "$source" "$repository" previous
+# Never replace a developer's existing installation or personal data.
+if flatpak info --user "$app_id" >/dev/null 2>&1 || [[ -e "$HOME/.var/app/$app_id" ]]; then
+    echo "MAKO-CI-0068: Flatpak upgrade checks found an existing installation or profile" >&2
+    exit 1
+fi
+previous="$work/Mako-x86_64.flatpak"
+curl --fail --location --retry 3 https://api.github.com/repos/yrmuq/mako/releases/latest -o "$work/latest.json"
+url=$(jq -er '.assets[] | select(.name=="Mako-x86_64.flatpak") | .browser_download_url' "$work/latest.json")
+digest=$(jq -er '.assets[] | select(.name=="Mako-x86_64.flatpak") | .digest' "$work/latest.json")
+[[ $url == https://github.com/yrmuq/mako/releases/download/v*/Mako-x86_64.flatpak ]]
+curl --fail --location --retry 3 "$url" -o "$previous"
+[[ $digest == "sha256:$(sha256sum "$previous" | cut -d " " -f1)" ]] || {
+    echo 'MAKO-CI-0069: Previous stable Flatpak digest mismatch' >&2
+    exit 1
+}
+ostree --repo="$work/stable" init --mode=archive
+flatpak build-import-bundle "$work/stable" "$previous"
+commit_flatpak "$signer" "$work/stable" "$repository" previous
 
 python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$work" > "$work/http.log" 2>&1 &
 server=$!
@@ -31,9 +48,16 @@ if ! flatpak install --user --noninteractive --assumeyes --from "$work/Mako.flat
 fi
 installed=$(flatpak info --user --show-commit "$app_id")
 dbus-run-session -- flatpak run --command=sh "$app_id" -ec '
-    mkdir -p "$XDG_CONFIG_HOME/mako"
+    XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}
+    mkdir -p "$XDG_CONFIG_HOME/mako" "$XDG_STATE_HOME/mako"
+    echo "{\"version\":1,\"chibis\":[\"bear-girl\"],\"winter\":{\"year\":null,\"piles\":[]},\"star\":0.41}" > "$XDG_STATE_HOME/mako/scene.json"
     printf "width = 90\n" > "$XDG_CONFIG_HOME/mako/config.toml"
 '
+
+launch_installed() {
+    dbus-run-session -- xvfb-run -a bash packaging/appimage/smoke.sh x11 flatpak run "$app_id" --settings
+}
+launch_installed
 
 ostree --repo="$work/next" init --mode=archive
 restore_flatpak "$work/next" "$work/key.gpg" "$url"
@@ -47,7 +71,10 @@ if ! flatpak update --user --noninteractive --assumeyes "$app_id" ||
     echo 'MAKO-CI-0061: The existing Flatpak installation did not advance on the same remote' >&2
     exit 1
 fi
+launch_installed
 if ! dbus-run-session -- flatpak run --command=sh "$app_id" -ec '
+    XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}
+    grep -Eq "\"star\"[[:space:]]*:[[:space:]]*0[.]41" "$XDG_STATE_HOME/mako/scene.json"
     grep -Fx "width = 90" "$XDG_CONFIG_HOME/mako/config.toml"
 '; then
     echo 'MAKO-CI-0062: The Flatpak update did not preserve the installed settings' >&2

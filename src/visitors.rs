@@ -387,6 +387,9 @@ impl Visitors {
     }
 
     fn drop_bag(&mut self, world: &mut World, x: f32, width: f32) {
+        if !world.allows_winter_gifts() {
+            return;
+        }
         self.santa_dropped = true;
         world.winter_mut().santa_bag = Some(gift_position(x, width));
         world.winter_mut().mounts.remove(crate::mounts::Cargo::Bag);
@@ -422,7 +425,7 @@ impl Visitors {
                 .unwrap_or((now, 0));
             if taps == 2 {
                 self.drop_bag(world, x + visitor_art::SANTA_GRAB, width as f32);
-                dropped = true;
+                dropped = self.santa_dropped;
             } else {
                 self.santa_clicks = Some((first, taps + 1));
             }
@@ -646,6 +649,7 @@ mod tests {
     #[test]
     fn a_third_quick_click_on_santa_drops_the_bag_during_the_flight() {
         let mut world = World::test(crate::pack::BUILTIN_ID);
+        world.update_season(Some(2041));
         world.winter_mut().santa_bag = Some(0.75);
         let mut visitors = Visitors {
             scene: Some(Scene::Santa {

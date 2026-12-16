@@ -8,6 +8,7 @@ use tiny_skia::{Point, Rect};
 
 use crate::festive::Tree;
 use crate::game::{swept_contact, Instance};
+use crate::mounts::Cargo;
 use crate::props::{self, SculptStage};
 use crate::ramps::{self, Cover};
 use crate::season::OverlayImage;
@@ -148,6 +149,15 @@ pub struct Interactions {
 }
 
 impl Interactions {
+    pub fn moving(&self) -> bool {
+        !self.fragments.is_empty()
+            || !self.balls.is_empty()
+            || self
+                .wall_motion
+                .iter()
+                .any(|m| matches!(m, Motion::Falling(_) | Motion::Held { .. }))
+    }
+
     pub fn new() -> Self {
         Self {
             tasks: HashMap::new(),
@@ -222,7 +232,11 @@ impl Interactions {
                 let id = pets[index].id;
                 if let Some(task) = self.tasks.remove(&id) {
                     if pets[index].app.pet.activity == task.activity() {
-                        if task
+                        if task.snowman_slot().is_some_and(|slot| {
+                            world.winter().mounts.contains(Cargo::Snowman(slot))
+                        }) {
+                            pets[index].app.pet.start(Activity::Idle);
+                        } else if task
                             .snowman_slot()
                             .is_some_and(|slot| self.snowman_held[slot])
                             || task
@@ -580,7 +594,8 @@ impl Interactions {
 
     fn start_building(&mut self, pet: &mut Instance, world: &mut World) {
         let ready = |slot: usize| {
-            !self.snowman_held[slot]
+            !world.winter().mounts.contains(Cargo::Snowman(slot))
+                && !self.snowman_held[slot]
                 && self.snowman_cooldown[slot] <= 0.0
                 && !self
                     .tasks
@@ -1015,7 +1030,7 @@ impl Interactions {
             }
             Task::Sculpt { slot, remaining } => {
                 let man = world.winter_mut().snowman_mut(slot).as_mut()?;
-                let spent = elapsed.min(remaining).min(SNOWMAN_SECONDS - man.seconds);
+                let spent = dt.min(remaining).min(SNOWMAN_SECONDS - man.seconds);
                 man.seconds += spent;
                 app.sculpt_stage = SculptStage::for_step(snowman_step(man.seconds));
                 let finished = man.seconds >= SNOWMAN_SECONDS || spent >= remaining;
@@ -1047,11 +1062,26 @@ impl Interactions {
             }
             Task::BuildWall { wall, remaining } => {
                 let wall_progress = world.winter_mut().walls.get_mut(wall)?;
-                let spent = elapsed
+                let spent = dt
                     .min(remaining)
                     .min(SNOWMAN_SECONDS - wall_progress.seconds);
                 wall_progress.seconds += spent;
                 app.sculpt_stage = wall_pose(wall_progress.seconds);
+                if wall_progress.finished() {
+                    let ladder = ramps::HALF + 8.0;
+                    let slope = ramps::HALF + ramps::RUN;
+                    let (left, right) = if wall_progress.slope_right {
+                        (ladder, slope)
+                    } else {
+                        (slope, ladder)
+                    };
+                    let min = app.room.left + left + 1.0;
+                    let max = app.room.right - right - 1.0;
+                    if min <= max && width > 0.0 {
+                        wall_progress.position =
+                            (wall_progress.position * width).clamp(min, max) / width;
+                    }
+                }
                 let finished = wall_progress.finished() || spent >= remaining;
                 if spent > 0.0 {
                     if finished {
@@ -1481,6 +1511,23 @@ impl WinterArt {
                 *cached = None;
             }
         }
+    }
+
+    pub fn snowman_ink(
+        &self,
+        slot: usize,
+        man: Snowman,
+        width: u32,
+        floor: f32,
+        lift: f32,
+    ) -> impl Iterator<Item = Rect> + '_ {
+        let scale = self.scale;
+        let s = scale as f32;
+        self.men[slot].iter().flat_map(move |(_, image)| {
+            let x = (man.position * width as f32 * s - image.width as f32 * 0.5).round() as i32;
+            let y = (floor * s).round() as i32 - image.height as i32 - (lift * s).round() as i32;
+            image.hit_rows(x, y, scale)
+        })
     }
 
     pub fn snowman_bounds(
@@ -1935,13 +1982,41 @@ mod tests {
                 }
             );
             interactions.tick(&mut pets, &mut world, 1000, 650.0, 1.25, true);
-            assert_eq!(world.winter().snowman.unwrap().seconds, original + 1.25);
+            assert_eq!(world.winter().snowman.unwrap().seconds, original + 0.05);
+            for _ in 0..24 {
+                interactions.tick(&mut pets, &mut world, 1000, 650.0, 0.05, true);
+            }
+            let progress = world.winter().snowman.unwrap().seconds;
+            assert!((progress - original - 1.25).abs() < 0.001);
             assert_eq!(pets[index].app.sculpt_stage, SculptStage::Top);
             pets[index].app.pet.start(Activity::Fall);
             interactions.tick(&mut pets, &mut world, 1000, 650.0, 0.5, true);
-            assert_eq!(world.winter().snowman.unwrap().seconds, original + 1.25);
+            assert_eq!(world.winter().snowman.unwrap().seconds, progress);
         }
-        assert_eq!(world.winter().snowman.unwrap().seconds, 451.5);
+        assert!((world.winter().snowman.unwrap().seconds - 451.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_mounted_snowman_stops_the_current_builder() {
+        let mut world = World::test("bear-girl");
+        world.update_season(Some(2041));
+        world.winter_mut().snowman = Some(Snowman {
+            position: 0.5,
+            seconds: 10.0,
+        });
+        world.winter_mut().mounts.sled = Some(Cargo::Snowman(0));
+        let mut pets = [pet(0, 464.)];
+        let mut actions = Interactions::new();
+        actions.choose_in = 100.;
+        let task = Task::Sculpt {
+            slot: 0,
+            remaining: 2.,
+        };
+        pets[0].app.pet.start(task.activity());
+        actions.tasks.insert(0, task);
+        actions.tick(&mut pets, &mut world, 1000, 650., 0.04, true);
+        assert_eq!(world.winter().snowman.unwrap().seconds, 10.);
+        assert!(!actions.tasks.contains_key(&0));
     }
 
     #[test]

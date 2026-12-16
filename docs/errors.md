@@ -6,6 +6,8 @@
 | `MAKO-CFG-0002` | The configuration directory could not be created. |
 | `MAKO-CFG-0003` | The temporary configuration file could not be written. |
 | `MAKO-CFG-0004` | The configuration file could not be replaced. |
+| `MAKO-CFG-0005` | An existing preferences file could not be read. |
+| `MAKO-CFG-0006` | The instance activation socket could not be created or contacted. |
 | `MAKO-CI-0002` | The package failed to map a native window in the smoke session. |
 | `MAKO-CI-0003` | The AppImage channel is unknown. |
 | `MAKO-CI-0005` | The zsync header is malformed or contains duplicate fields. |
@@ -61,10 +63,14 @@
 | `MAKO-CI-0059` | Flathub did not advertise a stable Freedesktop runtime for x86_64. |
 | `MAKO-CI-0060` | The signed Flatpak installer did not install from the expected remote. |
 | `MAKO-CI-0061` | The Flatpak update did not advance the installed commit on its existing remote. |
-| `MAKO-CI-0062` | The Flatpak update did not preserve the installed preferences. |
+| `MAKO-CI-0062` | The Flatpak update did not preserve the preferences or saved scene. |
 | `MAKO-CI-0063` | The Flatpak tray did not register with the watcher in both native sessions. |
 | `MAKO-CI-0064` | The standalone Flatpak did not install the expected signed commit. |
 | `MAKO-CI-0065` | The settings window did not use the test KDE background color. |
+| `MAKO-CI-0066` | The zsync checksum table length is inconsistent with the AppImage. |
+| `MAKO-CI-0067` | The zsync file does not match the regenerated checksums. |
+| `MAKO-CI-0068` | The upgrade check found an existing user installation or profile. |
+| `MAKO-CI-0069` | The previous stable Flatpak digest did not match the release asset. |
 | `MAKO-IMPORT-0001` | The selected ZIP could not be opened or read. |
 | `MAKO-IMPORT-0002` | The selected ZIP exceeds the archive size limit. |
 | `MAKO-IMPORT-0003` | The custom ZIP could not be installed. |
@@ -81,6 +87,7 @@
 | `MAKO-PACK-0009` | A PNG requires too large a decode buffer. |
 | `MAKO-PACK-0010` | A chibi PNG does not use 8-bit RGBA pixels. |
 | `MAKO-PACK-0011` | An image for a chibi PNG could not be allocated. |
+| `MAKO-PACK-0012` | No visible image matches any body part or animation. |
 | `MAKO-SESS-0001` | A native Wayland session has no Wayland display socket. |
 | `MAKO-SESS-0002` | No supported desktop session was detected. |
 | `MAKO-UI-0001` | The Slint window backend could not be selected. |
@@ -91,6 +98,7 @@
 | `MAKO-UI-0006` | The graceful shutdown signal handler could not be registered. |
 | `MAKO-UI-0007` | The settings window could not be opened. |
 | `MAKO-UI-0008` | The Slint event loop failed. |
+| `MAKO-UI-0009` | The scene thread stopped unexpectedly. |
 | `MAKO-UPDATE-0001` | The request for the latest GitHub release failed. |
 | `MAKO-UPDATE-0002` | Could not read the GitHub release response. |
 | `MAKO-UPDATE-0003` | GitHub returned an invalid release response. |
@@ -115,6 +123,7 @@
 | `MAKO-WORLD-0001` | The saved scene could not be read. |
 | `MAKO-WORLD-0002` | The scene could not be saved. |
 | `MAKO-WORLD-0003` | The scene save lock could not be acquired. |
+| `MAKO-WORLD-0004` | The damaged scene could not be backed up. |
 | `MAKO-X11-0001` | An X11 protocol request failed. |
 | `MAKO-X11-0002` | The X11 screen has no suitable 32-bit color visual. |
 | `MAKO-X11-0003` | The X11 input region could not be updated. |

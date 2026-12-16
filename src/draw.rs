@@ -151,6 +151,7 @@ pub struct Part {
     sprite: Sprite,
     transform: Transform,
     joint: Option<BonePoint>,
+    artwork: Transform,
 }
 
 pub fn pick(parts: &[Part], x: f32, y: f32) -> Option<BonePoint> {
@@ -170,6 +171,10 @@ pub fn pick(parts: &[Part], x: f32, y: f32) -> Option<BonePoint> {
             .pixel(pixel.x as u32, pixel.y as u32)
             .is_some_and(|color| color.alpha() >= 32)
         {
+            if part.joint.is_none() {
+                continue;
+            }
+            part.artwork.map_point(&mut pixel);
             return part.joint.map(|joint| BonePoint {
                 bone: joint.bone,
                 local: Point::from_xy(joint.local.x + pixel.x, joint.local.y + pixel.y),
@@ -310,15 +315,16 @@ pub fn hit_mark(
             let mut local = at;
             let inverse = part.transform.invert()?;
             inverse.map_point(&mut local);
-            let nearest = part.sprite.closest_ink(local)?;
+            let mut nearest = part.sprite.closest_ink(local)?;
             let mut visible = nearest;
             part.transform.map_point(&mut visible);
             let distance = (visible.x - at.x).powi(2) + (visible.y - at.y).powi(2);
+            part.artwork.map_point(&mut nearest);
             let anchor = BonePoint {
                 bone: joint.bone,
                 local: Point::from_xy(joint.local.x + nearest.x, joint.local.y + nearest.y),
             };
-            let direction = map_vector(inverse, incoming);
+            let direction = map_vector(part.artwork, map_vector(inverse, incoming));
             Some((
                 distance,
                 SnowMark {
@@ -647,26 +653,27 @@ fn pet_parts(scene: &Scene, pack: &Pack) -> (Vec<Part>, Option<Point>) {
                         .post_translate(pivot * (1.0 - stretch), 0.0);
                 }
             }
+            let mut artwork = Transform::identity();
             let picture = if scene.motion == Motion::Down && bone.name == "eyes" {
                 let eyes = crate::props::cross_eyes();
                 let width = sprite.image.width() as f32 / eyes.image.width() as f32;
                 let height = sprite.image.height() as f32 / eyes.image.height() as f32;
-                transform = Transform::from_scale(width, height).post_concat(transform);
+                artwork = Transform::from_scale(width, height);
                 eyes
             } else if scene.sad && bone.name == "mouth" {
                 let frown = crate::props::frown();
                 let size =
                     (sprite.image.width() as f32 * 0.9 / frown.image.width() as f32).max(0.12);
-                transform = Transform::from_scale(size, size)
-                    .post_translate(sprite.image.width() as f32 * 0.05, -2.0)
-                    .post_concat(transform);
+                artwork = Transform::from_scale(size, size)
+                    .post_translate(sprite.image.width() as f32 * 0.05, -2.0);
                 frown
             } else {
                 sprite
             };
             Some(Part {
                 sprite: picture.clone(),
-                transform,
+                transform: artwork.post_concat(transform),
+                artwork,
                 joint: Some(BonePoint {
                     bone: index,
                     local: Point::from_xy(sprite.x - bone.pivot_x, sprite.y - bone.pivot_y),
@@ -694,6 +701,7 @@ fn pet_parts(scene: &Scene, pack: &Pack) -> (Vec<Part>, Option<Point>) {
                         .post_translate(x * width, y * height)
                         .post_concat(view),
                     joint: None,
+                    artwork: Transform::identity(),
                 });
             }
         }
@@ -727,6 +735,7 @@ fn pet_parts(scene: &Scene, pack: &Pack) -> (Vec<Part>, Option<Point>) {
                 transform: Transform::from_scale(scale, scale)
                     .post_translate(centre.x - size * 0.5, centre.y - height * 0.5),
                 joint: None,
+                artwork: Transform::identity(),
             });
         }
     }
@@ -740,11 +749,15 @@ fn pet_parts(scene: &Scene, pack: &Pack) -> (Vec<Part>, Option<Point>) {
                 anchor.local.x - joint.local.x,
                 anchor.local.y - joint.local.y,
             );
+            let Some(inverse) = part.artwork.invert() else {
+                continue;
+            };
+            inverse.map_point(&mut centre);
             part.transform.map_point(&mut centre);
             let sprite = crate::props::snowball_splat().clone();
             let width = sprite.image.width() as f32;
             let height = sprite.image.height() as f32;
-            let incoming = map_vector(part.transform, mark.incoming);
+            let incoming = map_vector(part.transform, map_vector(inverse, mark.incoming));
             let turn = incoming.y.atan2(incoming.x).to_degrees();
             parts.push(Part {
                 sprite,
@@ -752,6 +765,7 @@ fn pet_parts(scene: &Scene, pack: &Pack) -> (Vec<Part>, Option<Point>) {
                     .post_rotate(turn)
                     .post_translate(centre.x, centre.y),
                 joint: None,
+                artwork: Transform::identity(),
             });
         }
     }
@@ -940,6 +954,7 @@ fn add_prop(scene: &Scene, parts: &mut Vec<Part>, centre_x: f32) {
         sprite: sprite.clone(),
         transform: Transform::from_scale(scale_x, scale_y).post_translate(x, y),
         joint: None,
+        artwork: Transform::identity(),
     };
     if behind {
         parts.insert(0, prop);
@@ -967,6 +982,7 @@ fn add_special(scene: &Scene, action: Special, parts: &mut Vec<Part>, pack: &Pac
             .post_rotate(angle * direction)
             .post_translate(grip.x, grip.y),
             joint: None,
+            artwork: Transform::identity(),
         });
     }
     if matches!(
@@ -984,6 +1000,7 @@ fn add_special(scene: &Scene, action: Special, parts: &mut Vec<Part>, pack: &Pac
                     centre.y - sprite.image.height() as f32 * scale * 0.72,
                 ),
                 joint: None,
+                artwork: Transform::identity(),
             });
         }
     }
@@ -1011,6 +1028,7 @@ fn add_special(scene: &Scene, action: Special, parts: &mut Vec<Part>, pack: &Pac
             .post_rotate(angle * direction)
             .post_translate(centre.x, centre.y),
             joint: None,
+            artwork: Transform::identity(),
         });
     }
     if action == Special::FoldPhone && (0.34..4.0).contains(&scene.cycle) {
@@ -1026,6 +1044,7 @@ fn add_special(scene: &Scene, action: Special, parts: &mut Vec<Part>, pack: &Pac
                     .post_rotate(9.0 * direction)
                     .post_translate(centre.x, centre.y),
                 joint: None,
+                artwork: Transform::identity(),
             });
         }
     }
@@ -1060,6 +1079,7 @@ fn add_special(scene: &Scene, action: Special, parts: &mut Vec<Part>, pack: &Pac
             .post_scale(scale * direction, scale)
             .post_translate(x, y),
             joint: None,
+            artwork: Transform::identity(),
         });
     }
     if action != Special::EatCandy || scene.cycle >= 1.72 {
@@ -1108,6 +1128,7 @@ fn add_special(scene: &Scene, action: Special, parts: &mut Vec<Part>, pack: &Pac
             y - sprite.image.height() as f32 * scale * 0.5,
         ),
         joint: None,
+        artwork: Transform::identity(),
     });
 }
 
@@ -1201,6 +1222,7 @@ fn laptop_part(
             .post_translate(x, y)
             .post_concat(mirror),
         joint: None,
+        artwork: Transform::identity(),
     })
 }
 
@@ -1336,6 +1358,7 @@ mod tests {
         let part = Part {
             sprite,
             transform: Transform::identity(),
+            artwork: Transform::identity(),
             joint: Some(BonePoint {
                 bone: 0,
                 local: Point::from_xy(0.0, 0.0),
@@ -1344,6 +1367,39 @@ mod tests {
         let parts = [part];
         assert!(pick(&parts, x as f32, y as f32).is_some());
         assert!(pick(&parts, (width + x) as f32, (y - 1) as f32).is_none());
+    }
+
+    #[test]
+    fn picking_through_an_overlay_maps_replacement_artwork_back_to_the_bone() {
+        let sprite = Pack::builtin().sprite("torso").unwrap().clone();
+        let index = sprite
+            .image
+            .pixels()
+            .iter()
+            .position(|p| p.alpha() == 255)
+            .unwrap() as u32;
+        let x = (index % sprite.image.width()) as f32 + 0.5;
+        let y = (index / sprite.image.width()) as f32 + 0.5;
+        let artwork = Transform::from_scale(2.0, 3.0).post_translate(4.0, 5.0);
+        let body = Part {
+            sprite: sprite.clone(),
+            transform: artwork,
+            artwork,
+            joint: Some(BonePoint {
+                bone: 3,
+                local: Point::from_xy(1., 2.),
+            }),
+        };
+        let decoration = Part {
+            sprite,
+            transform: artwork,
+            artwork: Transform::identity(),
+            joint: None,
+        };
+        let anchor = pick(&[body, decoration], 2. * x + 4., 3. * y + 5.).unwrap();
+        assert_eq!(anchor.bone, 3);
+        assert!((anchor.local.x - (2. * x + 5.)).abs() < 0.001);
+        assert!((anchor.local.y - (3. * y + 7.)).abs() < 0.001);
     }
 
     #[test]
@@ -1357,7 +1413,7 @@ mod tests {
         assert!(fraction > 0.08, "{fraction}");
         assert!(fraction < 0.75, "{fraction}");
         assert!(pixels.iter().any(|pixel| pixel[3] > 200));
-        std::fs::write("/tmp/mako-idle.png", encode(&scene)).expect("preview");
+        assert!(encode(&scene).starts_with(b"\x89PNG"));
     }
 
     #[test]
@@ -1382,7 +1438,7 @@ mod tests {
         let (pixels, _) = frame.bgra.as_chunks::<4>();
         let opaque = pixels.iter().filter(|pixel| pixel[3] > 16).count();
         assert!(opaque > 800, "{opaque}");
-        std::fs::write("/tmp/mako-rag.png", encode(&scene)).expect("preview");
+        assert!(encode(&scene).starts_with(b"\x89PNG"));
     }
 
     #[test]
@@ -1425,7 +1481,7 @@ mod tests {
             .chunks_exact(sitting.width as usize * 4)
             .flat_map(|row| row[(FEET_X as usize + 80) * 4..].as_chunks::<4>().0);
         assert!(rightmost_pixels.filter(|pixel| pixel[3] > 16).count() > 100);
-        std::fs::write("/tmp/mako-sit.png", encode(&scene)).expect("preview");
+        assert!(encode(&scene).starts_with(b"\x89PNG"));
         scene.motion = Motion::Down;
         scene.pose = pack
             .bones
@@ -1440,7 +1496,7 @@ mod tests {
                 _ => 0.0,
             })
             .collect();
-        std::fs::write("/tmp/mako-down.png", encode(&scene)).expect("preview");
+        assert!(encode(&scene).starts_with(b"\x89PNG"));
     }
 
     #[test]
@@ -1460,9 +1516,9 @@ mod tests {
             .filter(|(left, right)| left != right)
             .count();
         assert!(changed > 400, "{changed}");
-        std::fs::write("/tmp/mako-walk.png", encode(&stepping)).expect("preview");
+        assert!(encode(&stepping).starts_with(b"\x89PNG"));
         stepping.cycle = 0.0;
-        std::fs::write("/tmp/mako-walk-b.png", encode(&stepping)).expect("preview");
+        assert!(encode(&stepping).starts_with(b"\x89PNG"));
     }
 
     #[test]

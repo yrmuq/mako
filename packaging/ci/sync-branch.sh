@@ -17,7 +17,7 @@ for attempt in 1 2; do
         if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
             git merge --abort
             echo "MAKO-CI-0018: Sync stopped because main conflicts with dev" >&2
-            exit 0
+            exit 1
         fi
         echo "MAKO-CI-0035: Could not start merging main into dev" >&2
         exit 1

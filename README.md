@@ -38,6 +38,8 @@
 <details>
 <summary><h2>Controls & Shortcuts</h2></summary>
 
+Starting mako again opens the running instance’s settings. If a scene is damaged, mako keeps a copy named `scene-damaged-*.json` next to `scene.json` before starting a fresh scene. A scene written in an unknown format stays untouched.
+
 | Input | Action |
 | --- | --- |
 | Left button | Grab a chibi by its visible silhouette. Flick to throw and tumble or throw down for a series of diminishing bounces. |
@@ -46,7 +48,7 @@
 | General | Choose the language, theme, interaction mode and precipitation. The Size slider shows the chibi's base height in logical pixels, including its Dev height proportion. The default height is 99 px at 100% Width and Height. |
 | Chibis | Use `+` and `−` on a tile to add or remove a chibi in the tray list. Drag a marked tile to reorder it. A red `×` opens the confirmation for uninstalling a custom chibi and removing its active copies. |
 | About | View the project details and check for updates. Click the logo five times to reveal Dev. |
-| Dev | Adjust chibi proportions and snowfall from 25% to 200%. Set a custom day, month and year to try a separate scene for the current session. Turn off the custom date to return to the ordinary scene. Trigger Santa, the UFO, the ceiling hand, a falling star or a rift. The hand moves a chibi to another spot on the same monitor. |
+| Dev | Adjust chibi proportions and snowfall from 25% to 200%. Set a custom day, month and year to try a separate scene for the current session. Triggering Santa, the UFO, the ceiling hand, a falling star or a rift starts a temporary scene automatically. Turn off the custom date or hide Dev to restore the ordinary scene. The hand moves a chibi to another spot on the same monitor. |
 
 | Interaction mode | Pointer input |
 | --- | --- |
@@ -54,7 +56,7 @@
 | Background | Clicks pass through the chibis and their props. |
 | Auto | Clicks pass through on monitors with a fullscreen window. |
 
-In General, **Precipitation → On** follows the winter calendar. **Off** hides falling particles. In **Auto**, choose a city from the suggestions. Mako uses that city's coordinates to check rain and snow through [Open-Meteo](https://open-meteo.com/) when the city is selected, at startup, and once an hour while running. A green check appears after the API returns weather data. The city selection stays in the local config. Seasonal objects still follow the calendar.
+In General, **Precipitation → On** follows the winter calendar. **Off** hides falling particles. In **Auto**, choose a city from the suggestions. Mako uses that city's coordinates to check rain and snow through [Open-Meteo](https://open-meteo.com/) when the city is selected, at startup, and once an hour while running. A green check appears after the API returns weather data. Clear the city field to forget the saved location and stop weather updates. Seasonal objects still follow the calendar.
 
 Bear girl randomly walks, sits or pauses on the upper edge of the bottom panel. Each walk lasts three to five animation cycles. She looks shocked while grabbed or flying, and a thrown chibi can send others tumbling on impact. Chibis bounce slightly when they hit the floor after a fall or a snowball hit. After landing on their front or back, a knocked-down chibi lies for 1.5–3 seconds and then gets back up in 1–2 seconds. A chibi becomes vulnerable again after getting back up. She pushes herself into a seated position from her back or onto her knees from her front before standing. Her hands and legs use the same parts while she types. Bear girl also stands and unfolds a phone with the screen facing her. Lion girl runs on all fours and can grab a nearby chibi, shake it for 1.5 seconds and toss it. Turtle boy flips upside down, hops on his head and rolls back onto his feet. A lying chibi has crossed-out eyes.
 
@@ -80,7 +82,7 @@ The system language follows `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`. The 
 
 ### Character archives
 
-Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$XDG_DATA_HOME/mako/chibis/`, or `~/.local/share/mako/chibis/` by default. A pack requires a name in `heart`. Missing `body` or `anima` files use bear girl's skeleton or animations. A pack can add optional `creature/eyes-shock.png` and `creature/mouth-shock.png` sprites for bones named `eyes` and `mouth`.
+Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$XDG_DATA_HOME/mako/chibis/`, or `~/.local/share/mako/chibis/` by default. A pack requires a name in `heart` and at least one visible image used by a bone or an animation. Each decoded PNG can use up to 64 MiB with at most 8192 pixels on either axis. The decoded images together can use up to 128 MiB. A skeleton can have up to 512 bones and 64 levels. Animations need unique names, positive durations and strictly increasing timestamps within the clip. Missing `body` or `anima` files use bear girl's skeleton or animations. A pack can add optional `creature/eyes-shock.png` and `creature/mouth-shock.png` sprites for bones named `eyes` and `mouth`.
 
 | Path | Role |
 | --- | --- |

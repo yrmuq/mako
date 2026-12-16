@@ -29,5 +29,12 @@ else
         echo "MAKO-CI-0044: The AppImage does not name its stable GitHub update asset" >&2
         exit 1
     }
+    regenerated=$(mktemp)
+    trap 'rm -f "$regenerated"' EXIT
+    (cd dist && zsyncmake -u "$MAKO_ASSET_URL" -o "$regenerated" "$image")
+    cmp "$regenerated" "dist/$image.zsync" || {
+        echo "MAKO-CI-0067: Regenerated zsync checksums differ from the build" >&2
+        exit 1
+    }
     python3 packaging/ci/appimage_channel.py "dist/$image" "dist/$image.zsync" "${MAKO_ASSET_URL:?}"
 fi

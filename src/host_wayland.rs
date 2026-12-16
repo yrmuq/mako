@@ -16,9 +16,10 @@ use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
+use std::time::{Duration, Instant};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
-use wayland_client::{Connection, QueueHandle};
+use wayland_client::{Connection, Proxy, QueueHandle};
 
 use crate::app::{startup_room, Pointer};
 use crate::config::Settings;
@@ -58,20 +59,7 @@ pub fn run(
     })?;
     let shm = Shm::bind(&globals, &qh)
         .map_err(|_| Fault::new("MAKO-WL-0007", "The compositor did not offer wl_shm"))?;
-    let surface = compositor.create_surface(&qh);
-    let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Top, Some("mako"), None);
-    // One anchored surface. Moving it under a held pointer makes KWin drop the connection.
-    layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-    layer.set_exclusive_zone(-1);
-    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-    layer.set_size(0, 0);
-    let region = Region::new(&compositor)
-        .map_err(|_| Fault::new("MAKO-WL-0003", "Could not limit pointer input to the pet"))?;
-    layer
-        .wl_surface()
-        .set_input_region(Some(region.wl_region()));
-    layer.commit();
-    drop(region);
+    let layer = create_layer(&compositor, &layer_shell, &qh)?;
     let pool = SlotPool::new(1920 * 1080 * 4, &shm).map_err(|error| {
         Fault::new(
             "MAKO-WL-0008",
@@ -85,6 +73,11 @@ pub fn run(
         shm,
         pool,
         frames: Vec::new(),
+        painted: Default::default(),
+        recreate: false,
+        dirty: false,
+        bottom: None,
+        panel_check: Instant::now(),
         frame_px: None,
         shown: Vec::new(),
         frame_requested: false,
@@ -107,10 +100,18 @@ pub fn run(
         tv_nsec: 16_000_000,
     };
     while !state.game.exit {
-        let mut changed = state.game.commands();
+        let mut changed = state.game.commands() | std::mem::take(&mut state.dirty);
+        if state.recreate && state.output_state.outputs().next().is_some() {
+            state.layer = create_layer(&state.compositor, &layer_shell, &qh)?;
+            state.recreate = false;
+        }
         if let Some(outputs) = state.fullscreen_updates.try_iter().last() {
             state.fullscreen = outputs;
+            state.panel_check = Instant::now();
             changed = true;
+        }
+        if state.configured && Instant::now() >= state.panel_check {
+            changed |= state.update_panel();
         }
         if changed {
             let accepts_input = state.accepts_input();
@@ -118,10 +119,13 @@ pub fn run(
         }
         if state.configured && !state.frame_requested {
             if let Some((width, _)) = state.screen {
+                let winter = state.game.snow.active();
                 state.game.tick_snow(0.0, width);
+                changed |= winter != state.game.snow.active();
             }
         }
         if (changed || state.game.wants_frames()) && state.configured && !state.frame_requested {
+            state.game.tick(0.0);
             state.present(&qh);
         }
         queue.dispatch_pending(&mut state).map_err(dispatch_error)?;
@@ -141,6 +145,28 @@ pub fn run(
     Ok(())
 }
 
+fn create_layer(
+    compositor: &CompositorState,
+    layer_shell: &LayerShell,
+    qh: &QueueHandle<Host>,
+) -> Result<LayerSurface, Fault> {
+    let surface = compositor.create_surface(qh);
+    let layer = layer_shell.create_layer_surface(qh, surface, Layer::Top, Some("mako"), None);
+    // One anchored surface. Moving it under a held pointer makes KWin drop the connection.
+    layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+    layer.set_exclusive_zone(-1);
+    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+    layer.set_size(0, 0);
+    let region = Region::new(compositor)
+        .map_err(|_| Fault::new("MAKO-WL-0003", "Could not limit pointer input to the pet"))?;
+    layer
+        .wl_surface()
+        .set_input_region(Some(region.wl_region()));
+    layer.commit();
+    drop(region);
+    Ok(layer)
+}
+
 fn dispatch_error(error: impl std::fmt::Display) -> Fault {
     Fault::new(
         "MAKO-WL-0004",
@@ -155,6 +181,11 @@ struct Host {
     shm: Shm,
     pool: SlotPool,
     frames: Vec<Buffer>,
+    painted: [Vec<PxRect>; 2],
+    recreate: bool,
+    dirty: bool,
+    bottom: Option<f32>,
+    panel_check: Instant,
     frame_px: Option<(i32, i32)>,
     shown: Vec<PxRect>,
     frame_requested: bool,
@@ -162,7 +193,7 @@ struct Host {
     layer: LayerSurface,
     compositor: CompositorState,
     game: Game,
-    pointer: Option<wl_pointer::WlPointer>,
+    pointer: Option<(wl_seat::WlSeat, wl_pointer::WlPointer)>,
     configured: bool,
     last_time: u32,
     output_ready: bool,
@@ -173,20 +204,45 @@ struct Host {
 }
 
 impl Host {
+    fn desktop_output(&self) -> Option<&FullscreenOutput> {
+        let info = self.output_state.info(self.output.as_ref()?)?;
+        self.fullscreen
+            .iter()
+            .find(|output| match (&info.name, output.name.is_empty()) {
+                (Some(name), false) => *name == output.name,
+                _ => info.logical_position == Some((output.x, output.y)),
+            })
+    }
+
     fn accepts_input(&self) -> bool {
-        let fullscreen = self
-            .output
-            .as_ref()
-            .and_then(|output| self.output_state.info(output))
-            .is_some_and(|info| {
-                self.fullscreen
-                    .iter()
-                    .any(|output| match (&info.name, output.name.is_empty()) {
-                        (Some(name), false) => *name == output.name,
-                        _ => info.logical_position == Some((output.x, output.y)),
-                    })
-            });
-        self.game.input_mode().accepts_input(fullscreen)
+        self.game
+            .input_mode()
+            .accepts_input(self.desktop_output().is_some_and(|o| o.fullscreen))
+    }
+
+    fn update_panel(&mut self) -> bool {
+        self.panel_check = Instant::now() + Duration::from_secs(2);
+        let Some((width, height)) = self.screen else {
+            return false;
+        };
+        let bottom = self
+            .desktop_output()
+            .map(|o| o.bottom as f32)
+            .unwrap_or_else(|| {
+                let output = self.output.as_ref().and_then(|o| self.output_state.info(o));
+                crate::config::bottom_panel(
+                    output.as_ref().and_then(|i| i.name.as_deref()),
+                    self.output_state.outputs().count() > 1,
+                )
+            })
+            .min((height - 1) as f32);
+        if self.bottom == Some(bottom) {
+            return false;
+        }
+        self.bottom = Some(bottom);
+        self.game
+            .set_room(startup_room(width as f32, height as f32), bottom);
+        true
     }
 
     fn refresh_output(&mut self) {
@@ -199,6 +255,8 @@ impl Host {
                     .outputs()
                     .find_map(|output| self.output_state.info(&output))
             });
+        self.panel_check = Instant::now();
+        self.dirty = true;
         if let Some(info) = found {
             self.game.set_scale(info.scale_factor.max(1) as u32);
             self.output_ready = true;
@@ -214,10 +272,9 @@ impl Host {
             return;
         }
         self.screen = Some((width, height));
-        self.game.set_room(
-            startup_room(width as f32, height as f32),
-            crate::config::bottom_panel(),
-        );
+        self.bottom = None;
+        self.update_panel();
+        self.dirty = true;
     }
 
     fn present(&mut self, qh: &QueueHandle<Self>) {
@@ -271,7 +328,7 @@ impl Host {
         let canvas = self.frames[index]
             .canvas(&mut self.pool)
             .expect("MAKO-WL-0009: Could not draw a frame");
-        canvas.fill(0);
+        clear_painted(canvas, buf_w, buf_h, &self.painted[index]);
         for (x, y, image) in self.game.overlay_images() {
             blit(
                 canvas,
@@ -329,7 +386,10 @@ impl Host {
             surface.damage_buffer(damage.x, damage.y, damage.w, damage.h);
         }
         self.needs_full_damage = false;
-        self.frame_requested = !next.is_empty() || self.game.wants_frames();
+        self.frame_requested = self.game.wants_frames();
+        if !self.frame_requested {
+            self.last_time = 0;
+        }
         if self.frame_requested {
             surface.frame(qh, FrameCallbackData(surface.clone()));
         }
@@ -338,7 +398,9 @@ impl Host {
             .expect("MAKO-WL-0010: Could not attach a frame");
         self.layer.commit();
         drop(region);
+        self.painted[index].clone_from(&next);
         self.shown = next;
+        self.dirty = false;
     }
 
     fn ensure_frames(&mut self, width: i32, height: i32, stride: i32) {
@@ -346,6 +408,7 @@ impl Host {
             return;
         }
         self.frames.clear();
+        self.painted = Default::default();
         self.frame_px = Some((width, height));
         self.shown.clear();
         self.needs_full_damage = true;
@@ -370,9 +433,13 @@ impl CompositorHandler for Host {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         scale: i32,
     ) {
+        if surface != self.layer.wl_surface() {
+            return;
+        }
+        self.dirty = true;
         self.game.set_scale(scale.max(1) as u32);
     }
 
@@ -389,9 +456,12 @@ impl CompositorHandler for Host {
         &mut self,
         _: &Connection,
         qh: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         time: u32,
     ) {
+        if !self.configured || surface != self.layer.wl_surface() {
+            return;
+        }
         let dt = if self.last_time == 0 {
             1.0 / 60.0
         } else {
@@ -412,9 +482,12 @@ impl CompositorHandler for Host {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
+        if surface != self.layer.wl_surface() {
+            return;
+        }
         self.output = Some(output.clone());
         self.refresh_output();
     }
@@ -423,9 +496,12 @@ impl CompositorHandler for Host {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
+        if surface != self.layer.wl_surface() {
+            return;
+        }
         if self.output.as_ref() == Some(output) {
             self.output = None;
             self.refresh_output();
@@ -446,22 +522,47 @@ impl OutputHandler for Host {
         self.refresh_output();
     }
 
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        output: wl_output::WlOutput,
+    ) {
+        if self.output.as_ref() == Some(&output) {
+            self.output = None;
+            self.game.cancel_grab(|_, _| false);
+        }
+        self.refresh_output();
+    }
 }
 
 impl LayerShellHandler for Host {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-        self.game.exit = true;
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if layer.wl_surface() != self.layer.wl_surface() {
+            return;
+        }
+        self.game.cancel_grab(|_, _| false);
+        self.configured = false;
+        self.output = None;
+        self.output_ready = false;
+        self.screen = None;
+        self.frame_requested = false;
+        self.needs_full_damage = true;
+        self.last_time = 0;
+        self.recreate = true;
     }
 
     fn configure(
         &mut self,
         _: &Connection,
         qh: &QueueHandle<Self>,
-        _: &LayerSurface,
+        layer: &LayerSurface,
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
+        if self.recreate || layer.wl_surface() != self.layer.wl_surface() {
+            return;
+        }
         if !self.output_ready {
             self.refresh_output();
         }
@@ -470,6 +571,10 @@ impl LayerShellHandler for Host {
         let first = !self.configured;
         self.configured = true;
         if first {
+            if let Some((width, _)) = self.screen {
+                self.game.tick_snow(0.0, width);
+                self.game.tick(0.0);
+            }
             self.present(qh);
         }
     }
@@ -490,25 +595,45 @@ impl SeatHandler for Host {
         capability: Capability,
     ) {
         if capability == Capability::Pointer && self.pointer.is_none() {
-            self.pointer = Some(self.seat_state.get_pointer(qh, &seat).expect("pointer"));
+            if let Ok(pointer) = self.seat_state.get_pointer(qh, &seat) {
+                self.pointer = Some((seat, pointer));
+            }
         }
     }
 
     fn remove_capability(
         &mut self,
         _: &Connection,
-        _: &QueueHandle<Self>,
-        _: wl_seat::WlSeat,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
         capability: Capability,
     ) {
-        if capability == Capability::Pointer {
-            if let Some(pointer) = self.pointer.take() {
+        if capability != Capability::Pointer
+            || !self
+                .pointer
+                .as_ref()
+                .is_some_and(|(owner, _)| owner == &seat)
+        {
+            return;
+        }
+        self.game.cancel_grab(|_, _| false);
+        self.dirty = true;
+        if let Some((_, pointer)) = self.pointer.take() {
+            if pointer.version() >= 3 {
                 pointer.release();
+            }
+        }
+        for other in self.seat_state.seats().filter(|s| s != &seat) {
+            if let Ok(pointer) = self.seat_state.get_pointer(qh, &other) {
+                self.pointer = Some((other, pointer));
+                break;
             }
         }
     }
 
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn remove_seat(&mut self, conn: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.remove_capability(conn, qh, seat, Capability::Pointer);
+    }
 }
 
 impl PointerHandler for Host {
@@ -516,10 +641,10 @@ impl PointerHandler for Host {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_pointer::WlPointer,
+        pointer: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
-        if !self.accepts_input() {
+        if !self.accepts_input() || self.pointer.as_ref().is_none_or(|(_, p)| p != pointer) {
             return;
         }
         for event in events {
@@ -537,6 +662,7 @@ impl PointerHandler for Host {
                 _ => None,
             };
             if let Some(kind) = kind {
+                self.dirty = true;
                 self.game
                     .pointer(event.position.0 as f32, event.position.1 as f32, kind);
             }
@@ -587,6 +713,15 @@ fn clip_rect(rect: PxRect, buf_w: i32, buf_h: i32) -> Option<PxRect> {
     })
 }
 
+fn clear_painted(canvas: &mut [u8], width: i32, height: i32, painted: &[PxRect]) {
+    for area in painted.iter().filter_map(|r| clip_rect(*r, width, height)) {
+        for row in area.y..area.y + area.h {
+            let start = (row as usize * width as usize + area.x as usize) * 4;
+            canvas[start..start + area.w as usize * 4].fill(0);
+        }
+    }
+}
+
 fn damages(
     full: bool,
     width: i32,
@@ -616,7 +751,7 @@ fn damages(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn blit(
+pub(crate) fn blit(
     dst: &mut [u8],
     dst_w: u32,
     dst_h: u32,
@@ -672,6 +807,32 @@ fn blit(
 #[cfg(test)]
 mod tests {
     use super::{blit, damages, PxRect};
+
+    #[test]
+    fn clears_only_old_contents_of_the_selected_buffer() {
+        let mut pixels = [7; 4 * 3 * 4];
+        super::clear_painted(
+            &mut pixels,
+            4,
+            3,
+            &[PxRect {
+                x: -2,
+                y: 1,
+                w: 4,
+                h: 3,
+            }],
+        );
+        for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(
+                pixel,
+                if i >= 4 && i % 4 < 2 {
+                    &[0; 4]
+                } else {
+                    &[7; 4]
+                }
+            );
+        }
+    }
 
     #[test]
     fn blit_clips_a_frame_to_the_screen() {

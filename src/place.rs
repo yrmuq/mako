@@ -18,6 +18,8 @@ pub struct FullscreenOutput {
     pub name: String,
     pub x: i32,
     pub y: i32,
+    pub fullscreen: bool,
+    pub bottom: u32,
 }
 
 struct Placer {
@@ -202,7 +204,7 @@ mod tests {
                 .unwrap();
                 proxy.call::<_, _, ()>("Ready", &()).await.unwrap();
                 proxy
-                    .call::<_, _, ()>("Fullscreen", &("[{\"name\":\"DP-1\",\"x\":1920,\"y\":0}]",))
+                    .call::<_, _, ()>("Fullscreen", &("[{\"name\":\"DP-1\",\"x\":1920,\"y\":0,\"fullscreen\":true,\"bottom\":46}]",))
                     .await
                     .unwrap();
             });
@@ -213,7 +215,9 @@ mod tests {
             [FullscreenOutput {
                 name: "DP-1".into(),
                 x: 1920,
-                y: 0
+                y: 0,
+                fullscreen: true,
+                bottom: 46,
             }]
         );
         caller.join().unwrap();

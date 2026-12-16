@@ -3,6 +3,8 @@
 
 use std::env;
 use std::fs;
+use std::io::{self, Write};
+use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 
 use crate::sim::SPRITE_H;
@@ -106,11 +108,15 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn load() -> Self {
-        let Ok(text) = fs::read_to_string(path()) else {
-            return Self::default();
-        };
-        Self::from_config(&text)
+    pub fn load() -> Result<Self, Fault> {
+        match fs::read_to_string(path()) {
+            Ok(text) => Ok(Self::from_config(&text)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(Fault::new(
+                "MAKO-CFG-0005",
+                format!("Could not read preferences: {e}"),
+            )),
+        }
     }
 
     fn from_config(text: &str) -> Self {
@@ -231,14 +237,19 @@ impl Settings {
             self.snow_size,
             self.snow_speed,
         );
-        let temporary = path.with_extension("toml.part");
-        fs::write(&temporary, body).map_err(|error| {
+        let temporary = (|| -> io::Result<_> {
+            let mut file = tempfile::NamedTempFile::new_in(parent)?;
+            file.write_all(body.as_bytes())?;
+            file.as_file().sync_all()?;
+            Ok(file)
+        })()
+        .map_err(|error| {
             Fault::new(
                 "MAKO-CFG-0003",
                 format!("Could not write the config file: {error}"),
             )
         })?;
-        fs::rename(&temporary, &path).map_err(|error| {
+        temporary.persist(&path).map(|_| ()).map_err(|error| {
             Fault::new(
                 "MAKO-CFG-0004",
                 format!("Could not replace the config file: {error}"),
@@ -314,6 +325,50 @@ pub(crate) fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&
     None
 }
 
+pub fn instance() -> Result<Option<UnixDatagram>, Fault> {
+    let home = config_home().join("mako");
+    activate(&home).map_err(|error| {
+        Fault::new(
+            "MAKO-CFG-0006",
+            format!("Could not register the settings window: {error}"),
+        )
+    })
+}
+
+fn activate(home: &std::path::Path) -> io::Result<Option<UnixDatagram>> {
+    use std::os::{
+        linux::net::SocketAddrExt,
+        unix::{fs::MetadataExt, net::SocketAddr},
+    };
+    fs::create_dir_all(home)?;
+    let dir = fs::metadata(home)?;
+    let name = format!("mako-{}-{}", dir.dev(), dir.ino());
+    let addr = SocketAddr::from_abstract_name(name.as_bytes())?;
+    match UnixDatagram::bind_addr(&addr) {
+        Ok(socket) => {
+            socket.set_nonblocking(true)?;
+            Ok(Some(socket))
+        }
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            let sender = UnixDatagram::unbound()?;
+            sender.set_nonblocking(true)?;
+            sender.send_to_addr(b"settings", &addr)?;
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[test]
+fn second_launch_requests_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = activate(dir.path()).unwrap().unwrap();
+    assert!(activate(dir.path()).unwrap().is_none());
+    let mut buf = [0; 8];
+    socket.recv(&mut buf).unwrap();
+    assert_eq!(&buf, b"settings");
+}
+
 fn path() -> PathBuf {
     config_home().join("mako").join("config.toml")
 }
@@ -345,18 +400,39 @@ pub(crate) fn desktop_config_home() -> PathBuf {
 
 /// Height of the bottom Plasma panel, so the pet stands on its top edge.
 /// Zero when there is no bottom panel. X11 already uses the work area.
-pub fn bottom_panel() -> f32 {
+pub fn bottom_panel(output: Option<&str>, multiple: bool) -> f32 {
     let dir = desktop_config_home();
     let applets =
         fs::read_to_string(dir.join("plasma-org.kde.plasma.desktop-appletsrc")).unwrap_or_default();
     let shell = fs::read_to_string(dir.join("plasmashellrc")).unwrap_or_default();
-    panel_inset(&applets, &shell)
+    let index = if multiple {
+        let Some(name) = output else {
+            return 0.0;
+        };
+        let Some(index) = (0..64)
+            .find(|i| group_value(&shell, "[ScreenConnectors]", &i.to_string()) == Some(name))
+        else {
+            return 0.0;
+        };
+        Some(index)
+    } else {
+        None
+    };
+    panel_inset(&applets, &shell, index)
 }
 
-pub fn panel_inset(applets: &str, shell: &str) -> f32 {
+fn panel_inset(applets: &str, shell: &str, screen: Option<i32>) -> f32 {
     let mut tallest = 0.0_f32;
     let mut found = false;
     for id in bottom_panel_ids(applets) {
+        if let Some(screen) = screen {
+            let last = group_value(applets, &format!("[Containments][{id}]"), "lastScreen")
+                .and_then(|v| v.parse::<i32>().ok())
+                .unwrap_or(0);
+            if last.max(0) != screen {
+                continue;
+            }
+        }
         found = true;
         let header = format!("[PlasmaViews][Panel {id}][Defaults]");
         let thickness = group_value(shell, &header, "thickness")
@@ -499,7 +575,9 @@ thickness=52
 [PlasmaViews][Panel 2][Defaults]
 thickness=80
 ";
-        assert_eq!(panel_inset(applets, shell), 52.0);
-        assert_eq!(panel_inset("", ""), 0.0);
+        assert_eq!(panel_inset(applets, shell, None), 52.0);
+        assert_eq!(panel_inset("", "", None), 0.0);
+        assert_eq!(panel_inset(applets, shell, Some(1)), 0.0);
+        assert_eq!(panel_inset(applets, shell, Some(0)), 52.0);
     }
 }

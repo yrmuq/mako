@@ -16,6 +16,19 @@ PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
+def compatibility(value):
+    """Classify Cargo versions by the first nonzero component."""
+    match = re.fullmatch(r"[=~^ ]*v?(\d+)(?:\.(\d+)(?:\.(\d+))?)?(?:\+[\w.-]+)?", value)
+    if not match:
+        return None
+    major, minor, patch = (int(piece) if piece is not None else None for piece in match.groups())
+    if major:
+        return (major,)
+    if minor:
+        return (0, minor)
+    return (0, 0, patch) if patch is not None else None
+
+
 def scan_results(folder, sha, filename="repository.json"):
     folder = Path(folder)
     if (folder / "source").read_text().strip() != sha:
@@ -219,7 +232,7 @@ def covers_fix(packages, name, installed, fixed):
     for package, version in packages:
         if package == name and VERSION.fullmatch(version):
             candidate = tuple(map(int, version.split(".")))
-            if candidate[0] == minimum[0] and candidate >= minimum:
+            if compatibility(version) == compatibility(fixed) and candidate >= minimum:
                 return True
     return False
 
@@ -260,7 +273,7 @@ def propose(folder, sha, advisories, *, major_only):
     existing = list(offered_locks()) if by_package else []
     for (name, installed), issues in by_package.items():
         fixed = max(issues.values(), key=lambda value: tuple(map(int, value.split("."))))
-        if (fixed.split(".")[0] != installed.split(".")[0]) != major_only:
+        if (compatibility(fixed) != compatibility(installed)) != major_only:
             continue
         offer = next((pr for pr, packages in existing
                       if covers_fix(packages, name, installed, fixed)), None)

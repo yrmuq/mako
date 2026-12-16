@@ -75,6 +75,9 @@ enum Action {
     Import,
     Imported(Option<Result<Pack, Fault>>),
     Uninstall(String),
+    Uninstalled(String, Result<(), Fault>),
+    TrayLost,
+    CloseSettings,
     Language(i32),
     Theme(i32),
     InputMode(i32),
@@ -102,6 +105,10 @@ struct Tray {
 }
 
 impl ksni::Tray for Tray {
+    fn watcher_offline(&self, _: ksni::OfflineReason) -> bool {
+        let _ = self.tx.send(Action::TrayLost);
+        false
+    }
     fn id(&self) -> String {
         "mako".into()
     }
@@ -239,6 +246,7 @@ struct Desktop {
     pinned: bool,
     taps: LogoTaps,
     updating: Status,
+    removing: Option<String>,
     importing: bool,
     import_result: Option<Result<u32, Fault>>,
     save_at: Option<Instant>,
@@ -282,6 +290,17 @@ impl Desktop {
 
     fn handle(&mut self, action: Action) {
         match action {
+            Action::TrayLost => {
+                self.tray.take();
+                self.handle(Action::Configure(false));
+            }
+            Action::CloseSettings => {
+                if self.tray.is_none() {
+                    self.handle(Action::Quit);
+                }
+            }
+            Action::Add(ref id) | Action::Remove(ref id) if self.removing.as_ref() == Some(id) => {}
+            Action::Import | Action::Uninstall(_) if self.removing.is_some() || self.importing => {}
             Action::Toggle(x, y) => {
                 if let Some(popup) = &self.popup {
                     if self
@@ -404,9 +423,24 @@ impl Desktop {
                 self.refresh_status();
             }
             Action::Uninstall(id) => {
-                match pack::uninstall(&id) {
+                let tx = self.action_tx.clone();
+                let key = id.clone();
+                let done = Box::new(move |result| {
+                    let _ = tx.send(Action::Uninstalled(key, result));
+                });
+                self.removing = Some(id.clone());
+                if self
+                    .commands
+                    .send(Command::Uninstall(id.clone(), done))
+                    .is_err()
+                {
+                    self.handle(Action::Uninstalled(id, Err(host_failure())));
+                }
+            }
+            Action::Uninstalled(id, result) => {
+                self.removing = None;
+                match result {
                     Ok(()) => {
-                        let _ = self.commands.send(Command::Uninstall(id.clone()));
                         self.entries.retain(|entry| entry.pack.id != id);
                         self.counts.remove(&id);
                         if let Some(counts) = &mut self.ordinary_counts {
@@ -474,6 +508,10 @@ impl Desktop {
                 self.refresh_weather();
             }
             Action::SearchCity(query) => {
+                if query.trim().is_empty() && self.config.weather_location.take().is_some() {
+                    self.schedule_save();
+                    let _ = self.commands.send(Command::Weather(weather::Kind::Dry));
+                }
                 self.weather.edit(query);
                 self.refresh_weather();
             }
@@ -504,6 +542,7 @@ impl Desktop {
                 self.apply_settings();
             }
             Action::CallVisitor(guest) => {
+                self.handle(Action::Preview(true));
                 let _ = self.commands.send(Command::Visit(guest));
             }
             Action::TestEvent(id) => {
@@ -513,6 +552,7 @@ impl Desktop {
                     2 => TestEvent::Rift,
                     _ => return,
                 };
+                self.handle(Action::Preview(true));
                 let _ = self.commands.send(Command::Test(event));
             }
             Action::Preview(enabled) => {
@@ -539,6 +579,9 @@ impl Desktop {
             }
             Action::Logo => {
                 if self.taps.push(Instant::now()) {
+                    if self.window.as_ref().is_some_and(|w| w.get_dev_open()) {
+                        self.handle(Action::Preview(false));
+                    }
                     if let Some(window) = &self.window {
                         let open = !window.get_dev_open();
                         window.set_dev_open(open);
@@ -651,6 +694,7 @@ impl Desktop {
     fn save(&mut self) {
         self.save_at = None;
         if let Err(error) = self.config.save() {
+            self.save_at = Some(Instant::now() + Duration::from_secs(10));
             eprintln!("{error}");
         }
     }
@@ -824,11 +868,8 @@ impl Desktop {
             connect!(on_check_update, Action::Check);
             connect!(on_open_link, Action::Link(url.to_string()), url);
             let tx = tx.clone();
-            let quit_on_close = self.tray.is_none();
             window.window().on_close_requested(move || {
-                if quit_on_close {
-                    let _ = tx.send(Action::Quit);
-                }
+                let _ = tx.send(Action::CloseSettings);
                 slint::CloseRequestResponse::HideWindow
             });
             window.set_version(env!("CARGO_PKG_VERSION").into());
@@ -1112,8 +1153,18 @@ fn tray_icon(dark: bool) -> Vec<ksni::Icon> {
         .into()
 }
 
+fn host_failure() -> Fault {
+    Fault::new(
+        "MAKO-UI-0009",
+        "The desktop scene thread stopped unexpectedly",
+    )
+}
+
 pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
     use winit::platform::{wayland::EventLoopBuilderExtWayland, x11::EventLoopBuilderExtX11};
+    let Some(instance) = crate::config::instance()? else {
+        return Ok(());
+    };
     watch_shutdown()?;
     let mut event_loop = winit::event_loop::EventLoop::with_user_event();
     match session {
@@ -1147,7 +1198,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         },
         Session::X11 => None,
     };
-    let config = Settings::load();
+    let config = Settings::load()?;
     let catalog = Catalog::load(&config.code());
     let tray_icons = TrayIcons::load(icons::Theme::load());
     let mut entries: Vec<_> = pack::installed().into_iter().map(Entry::new).collect();
@@ -1156,7 +1207,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         .find(|entry| entry.pack.id == config.chibi)
         .map(|entry| entry.pack.clone())
         .unwrap_or_else(Pack::builtin);
-    let world = crate::world::World::load(&first.id);
+    let world = crate::world::World::load(&first.id)?;
     if world.bob_unlocked() {
         entries.push(Entry::new(pack::bob()));
     }
@@ -1180,7 +1231,6 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
     };
     let tray = match tray
         .disable_dbus_name(std::env::var_os("FLATPAK_ID").is_some())
-        .assume_sni_available(true)
         .spawn()
     {
         Ok(handle) => Some(handle),
@@ -1205,12 +1255,13 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
     let game_config = config.clone();
     let game_tx = tx.clone();
     let host = std::thread::spawn(move || {
-        let result = match session {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match session {
             Session::Wayland => {
                 crate::host_wayland::run(game_config, startup, game_rx, fullscreen_rx)
             }
             Session::X11 => crate::host_x11::run(game_config, startup, game_rx),
-        };
+        }))
+        .unwrap_or_else(|_| Err(host_failure()));
         let _ = game_tx.send(Action::HostFinished(result));
     });
     let weather = Weather::new(
@@ -1241,6 +1292,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         pinned: false,
         taps: LogoTaps::default(),
         updating: Status::Idle,
+        removing: None,
         importing: false,
         import_result: None,
         save_at: None,
@@ -1254,6 +1306,10 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         move || {
             if let Some(state) = weak.upgrade() {
                 let mut state = state.borrow_mut();
+                let mut activation = [0; 8];
+                if instance.recv(&mut activation).is_ok() && &activation == b"settings" {
+                    state.handle(Action::Configure(false));
+                }
                 while let Ok(preview) = bob_rx.try_recv() {
                     state.discover_bob(preview);
                 }
@@ -1288,7 +1344,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         state.fault.take()
     };
     drop(state);
-    let _ = host.join();
+    host.join().map_err(|_| host_failure())?;
     if let Some(fault) = fault {
         return Err(fault);
     }
