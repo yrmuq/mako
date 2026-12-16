@@ -128,13 +128,20 @@ impl Save {
     }
 
     fn read(path: &Path) -> io::Result<Self> {
-        let mut saved: Self = serde_json::from_reader(fs::File::open(path)?)?;
-        if saved.version != 1 {
+        #[derive(Deserialize)]
+        struct Header {
+            version: serde_json::Value,
+        }
+
+        // A future format may no longer have any of the current scene fields.
+        let bytes = fs::read(path)?;
+        if serde_json::from_slice::<Header>(&bytes)?.version != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "unknown scene version",
             ));
         }
+        let mut saved: Self = serde_json::from_slice(&bytes)?;
         if saved.winter.year.is_none() {
             saved.winter.santa_bag = None;
             saved.winter.santa_gifts.clear();
@@ -521,6 +528,16 @@ mod tests {
             .unwrap()
             .replace("\"version\":1", "\"version\":2");
         fs::write(&path, &newer).unwrap();
+        assert!(World::open(path.clone(), "bear").is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), newer);
+    }
+
+    #[test]
+    fn a_newer_scene_with_different_fields_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.json");
+        let newer = r#"{"version":2,"actors":[{"id":"bear"}]}"#;
+        fs::write(&path, newer).unwrap();
         assert!(World::open(path.clone(), "bear").is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), newer);
     }
