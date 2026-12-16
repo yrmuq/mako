@@ -158,9 +158,9 @@ CONF
             for _ in {1..100}; do
                 kill -0 "$app" 2>/dev/null || break
                 if grep -Eq 'get_layer_surface\(.*"mako"' "$scratch/app.log" &&
+                    grep -Eq 'xdg_toplevel[@#].*set_title\("mako"\)' "$scratch/app.log" &&
                     grep -Eq 'wl_surface[@#].*attach\(wl_buffer[@#]' "$scratch/app.log"; then
                     if [[ -n ${MAKO_SMOKE_TRAY:-} ]]; then
-                        grep -Eq 'xdg_toplevel[@#].*set_title\("mako"\)' "$scratch/app.log" || { sleep .25; continue; }
                         activate_tray "$registrations"
                         for _ in {1..40}; do
                             if grep -Eq 'xdg_toplevel[@#].*set_title\("mako-popup"\)' "$scratch/app.log"; then
@@ -171,7 +171,10 @@ CONF
                         done
                         break
                     fi
-                    echo 'Verified native Wayland mako layer surface'
+                    # The scene can attach a buffer before the settings renderer fails.
+                    sleep 1
+                    kill -0 "$app" 2>/dev/null || break
+                    echo 'Verified native Wayland layer and settings without a tray'
                     exit 0
                 fi
                 sleep .25
@@ -181,6 +184,7 @@ CONF
         ;;
     *) exit 2 ;;
 esac
+grep -Ei 'MAKO-|panic|error|failed|libwayland' "$scratch/app.log" | tail -n 40 || true
 tail -n 80 "$scratch/app.log" 2>/dev/null || true
 echo "MAKO-CI-0002: mako did not map a native $mode window" >&2
 exit 1

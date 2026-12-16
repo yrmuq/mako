@@ -1175,9 +1175,14 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
             event_loop.with_x11();
         }
     }
+    // Glutin panics while creating the first Wayland window if the EGL bridge is absent.
+    let renderer = match session {
+        Session::Wayland if !wayland_sys::egl::is_lib_available() => "software",
+        _ => "femtovg",
+    };
     slint::BackendSelector::new()
         .backend_name("winit".into())
-        .renderer_name("femtovg".into())
+        .renderer_name(renderer.into())
         .with_winit_event_loop_builder(event_loop)
         .with_winit_window_attributes_hook(window_attributes)
         .select()

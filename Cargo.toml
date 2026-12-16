@@ -11,7 +11,7 @@ fastrand = "2"
 # The tray, placement callback and file dialog share zbus's async-io backend.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
-slint = { version = "1.18", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-femtovg", "unstable-winit-030", "accessibility"] }
+slint = { version = "1.18", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030", "accessibility"] }
 rustix = { version = "1", features = ["event"] }
 libc = "0.2"
 zbus = "6"
@@ -20,6 +20,7 @@ png = "0.18.1"
 smithay-client-toolkit = { version = "=0.21.1", default-features = false }
 tiny-skia = "0.12.0"
 wayland-client = "=0.31.15"
+wayland-sys = { version = "0.31", features = ["dlopen", "egl"] }
 x11rb = { version = "=0.14.0", features = ["shape", "randr", "extra-traits"] }
 zip = { version = "9.8", default-features = false, features = ["deflate"] }
 

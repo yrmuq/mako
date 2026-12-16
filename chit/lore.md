@@ -37,5 +37,5 @@
 
 ## Compatibility Workarounds
 
-- The tray panel uses the FemtoVG renderer because the software renderer's window buffer does not preserve alpha at rounded corners.
+- Prefer FemtoVG for transparent tray corners. Fall back to the software renderer on Wayland without libwayland-egl because glutin cannot create the settings window there.
 - KWin can announce a tray popup before its Wayland class or title arrives. Subscribe to class and caption changes as well as the initial window event.
