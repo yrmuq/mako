@@ -262,6 +262,18 @@ pub struct Layout {
 }
 
 impl Layout {
+    pub fn same_surface(self, next: Self, backend: Backend) -> bool {
+        // The compositor places anchored layers. Late monitor coordinates only affect X11.
+        if backend == Backend::Layer {
+            Self {
+                point: next.point,
+                ..self
+            } == next
+        } else {
+            self == next
+        }
+    }
+
     // Surface dimensions include the tray zoom. Iced lays out widgets before zooming.
     pub fn logical(self, pixels: u32) -> f32 {
         pixels as f32 / self.scale
@@ -474,6 +486,21 @@ pub fn layout(cfg: &Config, count: u32, screens: &[Screen], click: Option<(i32, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn late_monitor_coordinates_do_not_interrupt_layer_opening() {
+        let cfg = Config::default();
+        let initial = layout(&cfg, 1, &[], None);
+        let monitor = Screen {
+            id: 1,
+            origin: (0, 0),
+            size: (1280, 800),
+        };
+        let actual = layout(&cfg, 1, &[monitor], None);
+        assert!(initial.same_surface(actual, Backend::Layer));
+        assert!(!initial.same_surface(actual, Backend::X11));
+        assert!(!initial.same_surface(layout(&cfg, 7, &[monitor], None), Backend::Layer));
+    }
+
     #[test]
     fn slots_stay_square_and_rows_grow_up_from_panel() {
         let cfg = Config {

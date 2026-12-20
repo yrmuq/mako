@@ -896,7 +896,12 @@ impl Desktop {
                 &self.screens,
                 self.click,
             );
-            if self.ui.layout != Some(next) || !self.ui.config.tray_animations {
+            if !self
+                .ui
+                .layout
+                .is_some_and(|old| old.same_surface(next, self.backend))
+                || !self.ui.config.tray_animations
+            {
                 self.ui.layout = Some(next);
                 self.ui.motion = None;
                 if self.layer.is_none() {

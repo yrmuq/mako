@@ -9,6 +9,9 @@ app_pid=
 animated_pid=
 trace_pid=
 cleanup() {
+    if [ "$?" -ne 0 ]; then
+        grep -E 'MAKO-|mako-chibis|set_size|wl_region.*304, |panicked|error' "$probe/animated.log" 2>/dev/null | tail -25 || true
+    fi
     for pid in "$animated_pid" "$trace_pid" "$app_pid" "$shell_pid" "$kwin_pid"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
     done
@@ -134,9 +137,9 @@ flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --
 ' > "$probe/animated.log" 2>&1 &
 animated_pid=$!
 wait_for 'animated tray panel' rendered animated.log
+wait_for 'first animated frame' grep -Eq 'wl_region.*\.add\(0, 143, 304, 1\)' "$probe/animated.log"
 wait_for 'full tray height' grep -Eq 'wl_region.*\.add\(0, 0, 304, 144\)' "$probe/animated.log"
 if grep -F 'MAKO-UI-0003' "$probe/animated.log"; then exit 1; fi
-grep -Eq 'wl_region.*\.add\(0, 143, 304, 1\)' "$probe/animated.log"
 grep -Eq 'zwlr_layer_surface_v1.*\.set_size\(304, 144\)' "$probe/animated.log"
 if [ "$(grep -Ec 'zwlr_layer_surface_v1.*\.set_size\(304, 144\)' "$probe/animated.log")" -ne 1 ]; then
     echo "Tray animation resized the layer surface" >&2
