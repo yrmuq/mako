@@ -34,7 +34,8 @@ class Watcher(ServiceInterface):
 
     @method()
     def RegisterStatusNotifierItem(self, name: 's'):
-        self.item.set_result(name)
+        if not self.item.done():
+            self.item.set_result(name)
 
 
 async def main():
@@ -77,6 +78,14 @@ async def main():
             raise AssertionError(f"Stale appearance: dark={dark}, panel open={visible}")
 
         await verify(False, False)
+        tooltip = await item.get_tool_tip()
+        assert tooltip[2] == "mako" and tooltip[3], tooltip[2:]
+        watcher.item = asyncio.get_running_loop().create_future()
+        await bus.release_name("org.kde.StatusNotifierWatcher")
+        await asyncio.sleep(.25)
+        await bus.request_name("org.kde.StatusNotifierWatcher")
+        assert await asyncio.wait_for(watcher.item, 5) == name
+        print("Verified tray tooltip and registration after watcher restart")
         await verify(True, False)
         await item.call_activate(900, 600)
         await verify(True, True)

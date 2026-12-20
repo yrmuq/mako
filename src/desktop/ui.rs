@@ -245,6 +245,7 @@ impl Panel {
                 theme.icon(name).unwrap_or_else(|| icons::Icon {
                     image: icons::Graphic::Svg(svg::Handle::from_memory(data)),
                     tint: true,
+                    source: None,
                 }),
             );
         }
@@ -266,7 +267,7 @@ impl Panel {
         }
     }
 
-    fn tr(&self, id: u32) -> String {
+    pub(super) fn tr(&self, id: u32) -> String {
         self.catalog.text(id).to_owned()
     }
     fn heading(&self, id: u32) -> El<'static> {
@@ -388,7 +389,7 @@ impl Desktop {
             return space().into();
         }
         let mut tabs = row![].spacing(3);
-        for i in 0..if self.dev { 4 } else { 3 } {
+        for i in 0..if self.ui.config.dev_tab { 4 } else { 3 } {
             tabs = tabs.push(
                 button(text(self.ui.tr(12 + i as u32)).center().width(Fill))
                     .width(Fill)
@@ -402,10 +403,10 @@ impl Desktop {
         let content = match self.tab {
             1 => self.chibis(),
             2 => self.about(),
-            3 if self.dev => self.development(),
+            3 if self.ui.config.dev_tab => self.development(),
             _ => self.general(),
         };
-        let content: El = if matches!(self.tab, 1 | 2) {
+        let content: El = if self.tab != 0 {
             content
         } else {
             scroll(container(content).padding([0, 10]).width(Fill))
@@ -413,11 +414,15 @@ impl Desktop {
                 .into()
         };
         let mut base = column![tabs, content].spacing(12).padding(12).height(Fill);
-        if self.tab == 0 || self.tab == 3 {
-            base = base.push(self.ui.action(
-                130,
-                Some(if self.tab == 0 { M::Reset } else { M::ResetDev }),
-            ));
+        for error in [&self.save_error, &self.link_error, &self.layer_error]
+            .into_iter()
+            .flatten()
+        {
+            base =
+                base.push(text(self.ui.catalog.fault(error)).wrapping(text::Wrapping::WordOrGlyph));
+        }
+        if self.tab == 0 {
+            base = base.push(self.ui.action(130, Some(M::Reset)));
         }
         let Some(dialog) = &self.dialog else {
             return base.into();
@@ -542,13 +547,18 @@ impl Desktop {
     }
     fn general(&self) -> El<'_> {
         let c = &self.ui.config;
+        let mut languages = vec![self.ui.tr(144)];
+        languages.extend(self.languages.iter().map(|l| l.label.clone()));
+        let index = self
+            .languages
+            .iter()
+            .position(|l| l.code == c.language)
+            .map_or(0, |i| i + 1);
         let mut form = column![
             self.ui.heading(112),
             self.field(
                 2,
-                self.choices(&[144, 5, 6], c.language as usize, |i| M::Act(
-                    Action::Language(i as i32)
-                ))
+                Self::menu(languages, index, |i| M::Act(Action::Language(i)))
             ),
             self.field(
                 3,
@@ -889,12 +899,11 @@ impl Desktop {
     fn development(&self) -> El<'_> {
         let c = &self.ui.config;
         let d = c.preview_date.unwrap_or_else(Date::today);
-        column![
-            self.ui.heading(142),
+        let mut body = column![
             self.num(135, c.settings_width),
             self.num(136, c.settings_height),
-            self.toggle(137, c.lock_window_size, M::LockSize),
             self.num(138, c.logo_size),
+            self.toggle(137, c.lock_window_size, M::LockSize),
             self.toggle(129, c.auto_updates, M::Automatic),
             iced::widget::rule::horizontal(1),
             self.ui.heading(131),
@@ -915,8 +924,31 @@ impl Desktop {
             self.ui.action(81, Some(M::Act(Action::TestEvent(1)))),
             self.ui.action(82, Some(M::Act(Action::TestEvent(2))))
         ]
-        .spacing(9)
-        .into()
+        .spacing(10)
+        .padding([2, 8])
+        .push(self.ui.action(166, Some(M::Icons)));
+        if self.icons_expanded {
+            let mut names: Vec<_> = self.ui.graphics.keys().copied().collect();
+            names.sort_unstable();
+            for name in names {
+                let icon = &self.ui.graphics[name];
+                let source = icon
+                    .source
+                    .as_deref()
+                    .unwrap_or_else(|| self.ui.catalog.text(167));
+                body = body.push(
+                    row![
+                        self.ui.icon(name, 20, self.ui.palette.text),
+                        text(format!("{name}: {source}")).wrapping(text::Wrapping::WordOrGlyph)
+                    ]
+                    .align_y(Center)
+                    .spacing(8),
+                );
+            }
+        }
+        scroll(body.push(self.ui.action(130, Some(M::ResetDev))))
+            .height(Fill)
+            .into()
     }
 }
 #[cfg(test)]

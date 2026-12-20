@@ -14,11 +14,8 @@ use crate::Fault;
 const MIN_SCALE: f32 = 0.2;
 const MAX_SCALE: f32 = 2.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LanguagePref {
-    System,
-    En,
-    Ru,
+pub fn panel_scale(value: u32) -> u32 {
+    (value.clamp(75, 150) + 2) / 5 * 5
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +81,8 @@ pub struct Settings {
     pub panel_scale: u32,
     pub tile_columns: u32,
     pub preview_date: Option<crate::season::Date>,
-    pub language: LanguagePref,
+    pub language: String,
+    pub dev_tab: bool,
     pub theme: ThemePref,
     pub input_mode: InputMode,
     pub precipitation: PrecipitationMode,
@@ -105,15 +103,16 @@ impl Default for Settings {
             tray_animations: true,
             auto_updates: false,
             tiles: true,
-            lock_window_size: false,
+            lock_window_size: true,
             settings_width: 600,
             settings_height: 650,
-            logo_size: 96,
+            logo_size: 100,
             panel_position: 0,
             panel_scale: 100,
             tile_columns: 3,
             preview_date: None,
-            language: LanguagePref::System,
+            language: "system".into(),
+            dev_tab: false,
             theme: ThemePref::System,
             input_mode: InputMode::Main,
             precipitation: PrecipitationMode::On,
@@ -184,18 +183,15 @@ impl Settings {
                 }
                 "panel_scale" => {
                     settings.panel_scale =
-                        value.parse().unwrap_or(settings.panel_scale).clamp(50, 200)
+                        panel_scale(value.parse().unwrap_or(settings.panel_scale))
                 }
                 "tile_columns" => {
                     settings.tile_columns =
                         value.parse().unwrap_or(settings.tile_columns).clamp(3, 6)
                 }
-                "language" => {
-                    settings.language = match value {
-                        "en" => LanguagePref::En,
-                        "ru" => LanguagePref::Ru,
-                        _ => LanguagePref::System,
-                    }
+                "dev_tab" => settings.dev_tab = value.parse().unwrap_or(false),
+                "language" if crate::i18n::valid_code(value) => {
+                    settings.language = value.to_ascii_lowercase().replace('_', "-");
                 }
                 "theme" => {
                     settings.theme = match value {
@@ -271,12 +267,9 @@ impl Settings {
         let weather_location =
             serde_json::to_string(&weather_location).expect("quoted config string");
         let body = format!(
-            "language = \"{}\"\ntheme = \"{}\"\ninput_mode = \"{}\"\nchibi = \"{}\"\nscale = \"{}\"\nwidth = {}\nheight = {}\nfavorites = \"{}\"\nprecipitation = \"{}\"\nweather_location = {}\nsnow_size = {}\nsnow_speed = {}\nautostart = {}\ntray_animations = {}\nauto_updates = {}\ntiles = {}\nlock_window_size = {}\nsettings_width = {}\nsettings_height = {}\nlogo_size = {}\npanel_position = {}\npanel_scale = {}\ntile_columns = {}\n",
-            match self.language {
-                LanguagePref::System => "system",
-                LanguagePref::En => "en",
-                LanguagePref::Ru => "ru",
-            },
+            "language = \"{}\"\ndev_tab = {}\ntheme = \"{}\"\ninput_mode = \"{}\"\nchibi = \"{}\"\nscale = \"{}\"\nwidth = {}\nheight = {}\nfavorites = \"{}\"\nprecipitation = \"{}\"\nweather_location = {}\nsnow_size = {}\nsnow_speed = {}\nautostart = {}\ntray_animations = {}\nauto_updates = {}\ntiles = {}\nlock_window_size = {}\nsettings_width = {}\nsettings_height = {}\nlogo_size = {}\npanel_position = {}\npanel_scale = {}\ntile_columns = {}\n",
+            self.language,
+            self.dev_tab,
             match self.theme {
                 ThemePref::System => "system",
                 ThemePref::Light => "light",
@@ -326,14 +319,6 @@ impl Settings {
                 format!("Could not replace the config file: {error}"),
             )
         })
-    }
-
-    pub fn code(&self) -> String {
-        match self.language {
-            LanguagePref::System => crate::i18n::system_code().to_string(),
-            LanguagePref::En => "en".to_string(),
-            LanguagePref::Ru => "ru".to_string(),
-        }
     }
 
     pub fn pet_scale(&self) -> f32 {
@@ -718,14 +703,32 @@ impl ThemePref {
 mod tray_tests {
     use super::*;
     #[test]
+    fn panel_size_and_window_defaults_match_the_other_desktops() {
+        let c = Settings::default();
+        assert_eq!(
+            (c.settings_width, c.settings_height, c.logo_size),
+            (600, 650, 100)
+        );
+        assert!(c.lock_window_size && c.tiles && !c.dev_tab);
+        assert_eq!(
+            [50, 76, 78, 102, 103, 200].map(panel_scale),
+            [75, 75, 80, 100, 105, 150]
+        );
+        let c = Settings::from_config("language = \"pt_BR\"\ndev_tab = true\ntiles = true\nlock_window_size = false\nlogo_size = 96\npanel_scale = 52");
+        assert_eq!(c.language, "pt-br");
+        assert!(c.dev_tab && c.tiles && !c.lock_window_size);
+        assert_eq!((c.logo_size, c.panel_scale), (96, 75));
+    }
+
+    #[test]
     fn legacy_settings_keep_the_roster_and_get_tray_defaults() {
         let c = Settings::from_config("language = \"ru\"\nfavorites = \"\"\nwidth = 110");
-        assert_eq!(c.language, LanguagePref::Ru);
+        assert_eq!(c.language, "ru");
         assert!(c.favorites.is_empty());
         assert_eq!(c.width, 110);
         assert!(c.autostart && c.tray_animations && !c.auto_updates);
         let c=Settings::from_config("tile_columns = 0\npanel_scale = 300\nautostart = false\ntray_animations = false\nauto_updates = true");
-        assert_eq!((c.tile_columns, c.panel_scale), (3, 200));
+        assert_eq!((c.tile_columns, c.panel_scale), (3, 150));
         assert!(!c.autostart && !c.tray_animations && c.auto_updates);
     }
 }

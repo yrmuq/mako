@@ -44,13 +44,13 @@ Starting mako again opens the running instance’s settings. If a scene is damag
 | Input | Action |
 | --- | --- |
 | Left button | Grab a chibi by its visible silhouette. Flick to throw and tumble or throw down for a series of diminishing bounces. |
-| Tray icon | Open the quick panel. Use `+` or `−` to add or remove one copy of a chibi. |
+| Tray icon | Hover to see the active chibi count. Click to open the quick panel. Use `+` or `−` to add or remove one copy of a chibi. |
 | Gear and pin | Open Settings or keep the quick panel open when it loses focus. |
-| General → Appearance | Select a language, theme, list or square tiles, 3–6 columns, panel scale, animation and position. Automatic placement follows the tray click. Start with KDE and tray animations are on by default. |
+| General → Appearance | Select a language, theme, list or square tiles, 3–6 columns, panel scale (75–150% in 5% steps), animation and position. Older scale values round to the nearest available step. Automatic placement follows the tray click. Start with KDE and tray animations are on by default. |
 | General → Scene and Weather | Choose interaction mode and precipitation. The Size slider shows the chibi's base height in logical pixels, including its Dev height proportion. The default height is 99 px at 100% Width and Height. |
-| Chibis | Choose **Add** to select a character. Drag rows to reorder them. The red × returns a character to **Add** and keeps its active copies. To uninstall an imported character, use the trash icon in **Add** and confirm removal of the installed ZIP and all copies. |
-| About | View the project details and check for updates. Click the logo five times to reveal or hide Dev. |
-| Dev | Set the window dimensions, lock the window size, adjust the logo or enable automatic update checks. Checks are manual by default. Adjust chibi proportions and snowfall from 25% to 200%. Set a custom day, month and year to try a separate scene for the current session. Triggering Santa, the UFO, the ceiling hand, a falling star or a rift starts a temporary scene automatically. Turn off the custom date or hide Dev to restore the ordinary scene. The hand moves a chibi to another spot on the same monitor. |
+| Chibis | Choose **Add** to select one or more characters, then close the picker. Drag rows to reorder them. The red × returns a character to **Add** and keeps its active copies. To uninstall an imported character, use the trash icon in **Add** and confirm removal of the installed ZIP and all copies. |
+| About | View the project details and check for updates. Click the logo five times to reveal or hide Dev. This choice survives a restart. |
+| Dev | Settings open at 600 × 650 with resizing locked and a logo size of 100 by default. Change these values here, inspect **Icon sources** or enable automatic update checks. Adjust chibi proportions and snowfall from 25% to 200%. Set a custom day, month and year to try a separate scene for the current session. Triggering Santa, the UFO, the ceiling hand, a falling star or a rift starts a temporary scene automatically. Turn off the custom date or hide Dev to restore the ordinary scene. The hand moves a chibi to another spot on the same monitor. |
 
 | Interaction mode | Pointer input |
 | --- | --- |
@@ -79,6 +79,8 @@ A falling star reaches the panel about every 111 hours of runtime on average. Dr
 From September 1 to November 19, the On precipitation mode brings rain for 3–7 minutes about every two days of runtime. Auto follows the selected city's precipitation throughout the year. A rain episode has a 10% chance of lightning. A struck chibi flies back and briefly turns sooty. Once the same chibi gets up, it has a 10% chance of being struck again within ten seconds if the rain continues.
 
 The active chibis, winter objects and fir are saved to `$XDG_STATE_HOME/mako/scene.json` (default `~/.local/state/mako/scene.json`). Chibis start on the floor. Snow piles, walls and snowmen keep their places and progress until the snow season ends. The sled keeps its position and completed ride count.
+
+Mako discovers installed translations in `languages/*.ini`. To add a language, copy `English.ini`, set the header (for example `; code = de` and `; name = Deutsch`) and translate the last field of each line. Keep the IDs, English originals and placeholders unchanged. Missing or invalid entries fall back to English.
 
 The system language follows `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`. The system theme follows the KDE color scheme. Preferences stay in `$XDG_CONFIG_HOME/mako/config.toml` (default `~/.config/mako/config.toml`). Reset preserves installed characters, quick-list order and the saved scene.
 

@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::about::LogoTaps;
-use crate::config::{InputMode, LanguagePref, PrecipitationMode, Settings, ThemePref};
+use crate::config::{InputMode, PrecipitationMode, Settings, ThemePref};
 use crate::game::{Command, Startup, TestEvent};
-use crate::i18n::{Catalog, ID_NAME, ID_QUIT};
+use crate::i18n::{self, Catalog, ID_NAME, ID_QUIT};
 use crate::icons;
 use crate::pack::{self, Pack};
 use crate::season::Date;
@@ -80,8 +80,8 @@ pub(crate) enum Action {
     Imported(Option<Result<Box<Pack>, Fault>>),
     Uninstall(String),
     Uninstalled(String, Result<(), Fault>),
-    TrayLost,
-    Language(i32),
+    Language(usize),
+    LinkOpened(Option<Fault>),
     Theme(i32),
     InputMode(i32),
     Precipitation(i32),
@@ -141,6 +141,7 @@ pub(crate) enum Message {
     LogoSize(u32),
     Reset,
     ResetDev,
+    Icons,
     CheckBlur(Id, Instant),
     LayerStopped(String),
     Mapped(Id),
@@ -153,16 +154,51 @@ pub(crate) enum Message {
     ThemePoll,
     SystemPalette(Option<theme::UiPalette>),
 }
+impl Message {
+    fn settings_only(&self, settings: Option<Id>, input: Option<u32>, dragging: bool) -> bool {
+        match self {
+            Message::Input(..)
+            | Message::CheckInput
+            | Message::Drag(_)
+            | Message::Hover(_)
+            | Message::ShowDialog(_)
+            | Message::CloseDialog
+            | Message::Icons
+            | Message::Width(_)
+            | Message::Height(_)
+            | Message::LogoSize(_)
+            | Message::LockSize(_)
+            | Message::Automatic(_)
+            | Message::Autostart(_)
+            | Message::Change(135 | 136 | 138, _)
+            | Message::Act(
+                Action::Check | Action::Updated(_) | Action::Link(_) | Action::LinkOpened(_),
+            ) => true,
+            Message::Focus(_, true) => true,
+            Message::Focus(_, false) | Message::CommitInput | Message::Tab(_) => {
+                matches!(input, None | Some(135 | 136 | 138))
+            }
+            Message::Release => !dragging,
+            Message::Window(id, _) | Message::Key(id, ..) => settings == Some(*id),
+            _ => false,
+        }
+    }
+}
+
 struct Tray {
     tx: UnboundedSender<Action>,
     labels: [String; 2],
     icon: Vec<ksni::Icon>,
+    summary: String,
 }
 
 impl ksni::Tray for Tray {
-    fn watcher_offline(&self, _: ksni::OfflineReason) -> bool {
-        let _ = self.tx.send(Action::TrayLost);
-        false
+    fn tool_tip(&self) -> ksni::ToolTip {
+        ksni::ToolTip {
+            title: self.title(),
+            description: self.summary.clone(),
+            ..Default::default()
+        }
     }
     fn id(&self) -> String {
         "mako".into()
@@ -295,7 +331,11 @@ struct Desktop {
     screens: Vec<Screen>,
     input: Option<(u32, String)>,
     tab: usize,
-    dev: bool,
+    languages: Vec<i18n::Language>,
+    icons_expanded: bool,
+    save_error: Option<Fault>,
+    link_error: Option<Fault>,
+    layer_error: Option<Fault>,
     dialog: Option<ChibiDialog>,
     drag: Option<(usize, usize)>,
     last_blur: Option<Instant>,
@@ -351,10 +391,6 @@ impl Desktop {
 
     fn act(&mut self, action: Action) -> Task<Message> {
         match action {
-            Action::TrayLost => {
-                self.tray.take();
-                return self.open_settings();
-            }
             Action::Toggle(x, y, token) => {
                 self.ui.activation = token.map(Arc::from);
                 return self.open_panel(Some((x, y)));
@@ -370,6 +406,7 @@ impl Desktop {
             Action::HostFinished(Err(error)) if error.code == "MAKO-WL-0002" => {
                 eprintln!("{error}");
                 self.ui.scene_unavailable = true;
+                self.refresh_rows();
             }
             Action::HostFinished(result) => {
                 *self.fault.lock().unwrap() = result.err();
@@ -397,7 +434,6 @@ impl Desktop {
                 self.import_result = None;
                 if add && !self.ui.config.favorites.contains(&id) {
                     self.ui.config.favorites.push(id);
-                    self.dialog = None;
                 } else if !add {
                     self.ui.config.favorites.retain(|favorite| *favorite != id);
                 }
@@ -505,12 +541,12 @@ impl Desktop {
                 }
             }
             Action::Language(index) => {
-                self.ui.config.language = match index {
-                    1 => LanguagePref::En,
-                    2 => LanguagePref::Ru,
-                    _ => LanguagePref::System,
-                };
-                self.ui.catalog = Arc::new(Catalog::load(&self.ui.config.code()));
+                self.ui.config.language = index
+                    .checked_sub(1)
+                    .and_then(|i| self.languages.get(i))
+                    .map_or_else(|| "system".to_owned(), |lang| lang.code.clone());
+                self.ui.catalog =
+                    Arc::new(Catalog::load(&self.languages, &self.ui.config.language));
                 let labels = self.tray_labels();
                 if let Some(tray) = &self.tray {
                     tray.update(|tray| tray.labels = labels);
@@ -620,8 +656,10 @@ impl Desktop {
 
             Action::Logo => {
                 if self.taps.push(Instant::now()) {
-                    self.dev = !self.dev;
-                    if !self.dev {
+                    self.ui.config.dev_tab = !self.ui.config.dev_tab;
+                    self.schedule_save();
+                    if !self.ui.config.dev_tab {
+                        self.icons_expanded = false;
                         let _ = self.act(Action::Preview(false));
                     }
                 }
@@ -648,11 +686,19 @@ impl Desktop {
                 };
             }
             Action::Link(url) => {
+                let tx = self.action_tx.clone();
                 std::thread::spawn(move || {
-                    if let Err(error) = updates::open_link(&url) {
-                        eprintln!("MAKO-UI-0005: Could not open a link: {error}");
-                    }
+                    let failure = updates::open_link(&url)
+                        .err()
+                        .map(|error| Fault::new("MAKO-UI-0005", error.to_string()));
+                    let _ = tx.send(Action::LinkOpened(failure));
                 });
+            }
+            Action::LinkOpened(error) => {
+                if let Some(e) = &error {
+                    eprintln!("{e}");
+                }
+                self.link_error = error;
             }
         }
         self.relayout()
@@ -664,7 +710,8 @@ impl Desktop {
 
     fn save(&mut self) {
         self.save_at = None;
-        if let Err(error) = self.ui.config.save() {
+        self.save_error = self.ui.config.save().err();
+        if let Some(error) = &self.save_error {
             self.save_at = Some(Instant::now() + Duration::from_secs(10));
             eprintln!("{error}");
         }
@@ -713,6 +760,15 @@ impl Desktop {
 
     fn refresh_rows(&mut self) {
         self.ui.rows = self.favorite_rows();
+        if let Some(tray) = &self.tray {
+            let count: i32 = self.counts.values().sum();
+            let summary = if self.ui.scene_unavailable {
+                self.ui.tr(148)
+            } else {
+                format!("{}: {count}", self.ui.tr(168))
+            };
+            tray.update(move |t| t.summary = summary);
+        }
     }
     fn tick(&mut self) -> Task<Message> {
         if TERMINATING.load(Ordering::Relaxed) {
@@ -732,7 +788,7 @@ impl Desktop {
             changed = true;
         }
         let previous = self.weather.kind();
-        if self.weather.tick(|| self.ui.config.code()) && previous != self.weather.kind() {
+        if self.weather.tick(|| self.ui.catalog.code.clone()) && previous != self.weather.kind() {
             let _ = self.commands.send(Command::Weather(self.weather.kind()));
         }
         if self.save_at.is_some_and(|at| Instant::now() >= at) {
@@ -743,7 +799,7 @@ impl Desktop {
         }
         Task::none()
     }
-    fn sync_palette(&mut self) {
+    fn sync_palette(&mut self) -> bool {
         let palette = if self.ui.config.theme == ThemePref::System {
             self.portal_palette.clone()
         } else {
@@ -757,7 +813,9 @@ impl Desktop {
                 tray.update(|t| t.icon = icon);
             }
             self.ui.reload_graphics();
+            return true;
         }
+        false
     }
     fn publish_panel(&self) {
         if let Some(layer) = &self.layer {
@@ -864,6 +922,7 @@ impl Desktop {
             self.dismiss()
         };
         self.ui.reload_graphics();
+        self.languages = i18n::languages();
         if let Some(id) = self.settings {
             return Task::batch([dismiss, window::minimize(id, false), window::gain_focus(id)]);
         }
@@ -958,12 +1017,27 @@ impl Desktop {
     }
 
     fn update(&mut self, msg: Message) -> Task<Message> {
-        if matches!(msg, Message::Tick) {
-            return self.tick();
+        match msg {
+            Message::Tick => return self.tick(),
+            Message::ThemePoll | Message::SystemPalette(_) => {
+                if let Message::SystemPalette(p) = msg {
+                    self.portal_palette = p;
+                }
+                if self.sync_palette() && self.ui.panel.is_some() {
+                    self.publish_panel();
+                }
+                return Task::none();
+            }
+            _ => {}
         }
-        let was = self.ui.panel.is_some();
+        let was = self.ui.panel;
+        let settings_only = msg.settings_only(
+            self.settings,
+            self.input.as_ref().map(|(id, _)| *id),
+            self.drag.is_some(),
+        );
         let task = self.handle(msg);
-        if was || self.ui.panel.is_some() {
+        if was != self.ui.panel || (!settings_only && self.ui.panel.is_some()) {
             self.publish_panel();
         }
         task
@@ -1031,6 +1105,7 @@ impl Desktop {
             Act(a) => return self.act(a),
             LayerStopped(error) => {
                 eprintln!("MAKO-UI-0002: Layer panel unavailable: {error}");
+                self.layer_error = Some(Fault::new("MAKO-UI-0002", error));
                 self.layer = None;
                 self.backend = Backend::Wayland;
                 if self.ui.panel.take().is_some() {
@@ -1089,7 +1164,7 @@ impl Desktop {
             Position(n) => self.ui.config.panel_position = n.min(8) as u32,
             Animate(on) => self.ui.config.tray_animations = on,
             Tiles(on) => self.ui.config.tiles = on,
-            Zoom(value) => self.ui.config.panel_scale = value.clamp(50, 200),
+            Zoom(value) => self.ui.config.panel_scale = config::panel_scale(value),
             Columns(value) => self.ui.config.tile_columns = value.clamp(3, 6),
             LogoSize(n) => self.ui.config.logo_size = n.clamp(32, 256),
             LockSize(on) => self.ui.config.lock_window_size = on,
@@ -1099,7 +1174,6 @@ impl Desktop {
                 self.input = None;
                 let cfg = &mut self.ui.config;
                 cfg.theme = ThemePref::System;
-                cfg.language = LanguagePref::System;
                 cfg.tiles = true;
                 cfg.panel_position = 0;
                 cfg.panel_scale = 100;
@@ -1110,13 +1184,17 @@ impl Desktop {
                 self.sync_palette();
                 return self.act(Action::Language(0));
             }
+            Icons => {
+                self.icons_expanded = !self.icons_expanded;
+                return Task::none();
+            }
             ResetDev => {
                 self.input = None;
                 let cfg = &mut self.ui.config;
                 cfg.settings_width = 600;
                 cfg.settings_height = 650;
-                cfg.logo_size = 96;
-                cfg.lock_window_size = false;
+                cfg.logo_size = 100;
+                cfg.lock_window_size = true;
                 cfg.auto_updates = false;
                 cfg.width = 100;
                 cfg.height = 100;
@@ -1239,15 +1317,6 @@ impl Desktop {
                 }
                 return Task::none();
             }
-            ThemePoll => {
-                self.sync_palette();
-                return Task::none();
-            }
-            SystemPalette(p) => {
-                self.portal_palette = p;
-                self.sync_palette();
-                return Task::none();
-            }
             Frame(id) => return self.frame(id),
             _ => return Task::none(),
         }
@@ -1346,7 +1415,8 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         Session::X11 => None,
     };
     let config = Settings::load()?;
-    let catalog = Catalog::load(&config.code());
+    let languages = i18n::languages();
+    let catalog = Catalog::load(&languages, &config.language);
 
     let mut entries: Vec<_> = pack::installed().into_iter().map(Entry::new).collect();
     let first = entries
@@ -1375,8 +1445,10 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         tx: tx.clone(),
         labels: [catalog.text(16).into(), catalog.text(ID_QUIT).into()],
         icon: tray_icon(palette.window.is_dark()),
+        summary: String::new(),
     };
     let tray = match tray
+        .assume_sni_available(true)
         .disable_dbus_name(std::env::var_os("FLATPAK_ID").is_some())
         .spawn()
     {
@@ -1497,7 +1569,11 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         screens: Vec::new(),
         input: None,
         tab: 0,
-        dev: false,
+        languages,
+        icons_expanded: false,
+        save_error: None,
+        link_error: None,
+        layer_error: None,
         dialog: None,
         drag: None,
         last_blur: None,
@@ -1548,6 +1624,34 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_events_leave_the_pinned_panel_alone_until_its_content_changes() {
+        use Message::*;
+        let settings = Some(Id::unique());
+        let events = [
+            Tab(1),
+            ShowDialog(ChibiDialog::Add),
+            CloseDialog,
+            Tab(3),
+            Input(138, "105".into()),
+            CheckInput,
+            Focus(138, true),
+            Icons,
+            Release,
+            Zoom(110),
+            Columns(4),
+        ];
+        let updates: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, event)| (!event.settings_only(settings, None, false)).then_some(i))
+            .collect();
+        assert_eq!(updates, [9, 10]);
+        assert!(!Release.settings_only(settings, None, true));
+        assert!(!Tab(1).settings_only(settings, Some(126), false));
+        assert!(!CommitInput.settings_only(settings, Some(127), false));
+    }
 
     #[test]
     fn the_tray_icon_uses_the_same_monochrome_silhouette_in_both_themes() {

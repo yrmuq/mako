@@ -3,8 +3,9 @@
 ## Required Behavior
 
 - Use KWin only for work area and fullscreen reports. The tray uses its own layer-shell surface and the scene keeps a separate input region.
-- The tray plus and minus change live copies. The Chibis controls change the quick list independently.
+- The tray plus and minus change live copies. The Chibis controls change the quick list independently. Keep Add open for repeated selection.
 - Preserve the existing TOML preferences, installed ZIPs and saved scene on upgrade. Preserve explicit opt-outs from KDE autostart and tray animation.
+- Wait for the StatusNotifier watcher to return after Plasma restarts. Re-register the tray item without opening Settings. Keep the pinned layer unchanged during settings-only interactions.
 - Use manual update checks by default and reserve the accent border for the selected settings tab.
 
 - On a Wayland session the process must not open an X11 display. Falling back to `XWayland` hides a broken native backend.
@@ -26,7 +27,7 @@
 - Keep each sled ride on its starting output. Save the sled location and count only completed rides.
 - Choose the fir and gift dates from the system date format, independently of the UI language.
 - Keep the fir separate from the melting snow objects so a chibi can visibly discard it at the start of March.
-- Starting a Dev event automatically enables the temporary scene. Hiding Dev restores the ordinary scene so test events cannot remove saved clones.
+- Persist the Dev tab visibility only. Starting a Dev event automatically enables the temporary scene. Hiding Dev restores the ordinary scene so test events cannot remove saved clones.
 - The Dev date uses a separate temporary scene. Restore the ordinary scene when returning to the system date and keep its props and roster out of the test scene.
 - Bob’s discovery unlocks him globally, including when the UFO appears in the Dev test scene. The dropped clone belongs to the active scene and the quick-panel list remains independent.
 - The red cross in Chibis only returns a character to Add. Only the trash icon in Add can uninstall a custom ZIP after confirmation, removing every live and saved copy. Keep built-in packs installed.

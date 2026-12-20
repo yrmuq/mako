@@ -18,13 +18,13 @@
 - `src/world.rs` — ordinary scene save, temporary test scene, chibi rosters, Bob’s unlock and persistent props.
 - `src/snowman.rs` — snowman drag speed and fragments.
 - `src/rag.rs` — suspended and free ragdoll motion, joint limits and landing pose.
-- `src/i18n.rs` — `languages/*.ini` catalogs and system-language detection.
+- `src/i18n.rs` — `languages/*.ini` discovery, system locale matching and English fallback.
 - `src/config.rs` — XDG preferences, single-instance activation and host desktop configuration paths.
 - `src/theme.rs` and `src/theme/portal.rs` — KDE colors and fonts for settings and the tray panel.
 - `src/about.rs` and `src/updates.rs` — attribution, Dev activation, GitHub release checks and portal links.
 - `src/desktop.rs` and `src/desktop/ui.rs` — tray, quick panel, preferences and ZIP import.
 - `src/desktop/layer.rs`, `shell.rs`, `motion.rs` and `viewport.rs` — layer-shell and native tray windows, output placement, animation and input regions.
-- `src/icons.rs` — desktop icon-theme lookup and symbolic icon tint detection.
+- `src/icons.rs` — desktop icon themes, Flatpak host symlinks, icon sources and symbolic tint detection.
 - `src/place.rs` and `ui/place.js` — per-output work areas and fullscreen tracking on KWin.
 - `src/game.rs` — live chibi instances, pointer routing and swept body collisions.
 - `src/app.rs` — pointer gestures and geometry for one chibi.
@@ -33,6 +33,6 @@
 - `src/x11_input.rs` — EWMH/RandR fullscreen detection and X Shape input regions.
 - `packaging/appimage/` — `x86_64` AppImage packaging, update metadata and native session checks.
 - `packaging/flatpak/` — x86_64 Flatpak manifest, SDK build, public key and signature checks.
-- `packaging/tests/` — native display sessions, system color changes, Plasma tray and Gear Lever upgrades.
+- `packaging/tests/` — native display sessions, system color changes, tray re-registration and tooltips, Plasma tray and Gear Lever upgrades.
 - `.github/project.yml`, `.github/workflows/` and `renovate.json` — desktop profile, shared checks, development drafts, stable publication, signed Pages updates, Renovate and Trivy.
 - `third_party/` — patched iced and softbuffer dependencies.
