@@ -107,6 +107,12 @@ impl std::fmt::Debug for Action {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum ChibiDialog {
+    Add,
+    Uninstall(String),
+}
+
 #[to_exwlshell_message]
 #[derive(Debug, Clone)]
 pub(crate) enum Message {
@@ -117,7 +123,8 @@ pub(crate) enum Message {
     Focus(u32, bool),
     Change(u32, i32),
     Tab(usize),
-    Confirm(Option<String>),
+    ShowDialog(ChibiDialog),
+    CloseDialog,
     Drag(usize),
     Hover(usize),
     Release,
@@ -289,7 +296,7 @@ struct Desktop {
     input: Option<(u32, String)>,
     tab: usize,
     dev: bool,
-    dialog: Option<String>,
+    dialog: Option<ChibiDialog>,
     drag: Option<(usize, usize)>,
     last_blur: Option<Instant>,
     panel_focused: bool,
@@ -387,8 +394,10 @@ impl Desktop {
                 }
             }
             Action::Favorite(id, add) => {
+                self.import_result = None;
                 if add && !self.ui.config.favorites.contains(&id) {
                     self.ui.config.favorites.push(id);
+                    self.dialog = None;
                 } else if !add {
                     self.ui.config.favorites.retain(|favorite| *favorite != id);
                 }
@@ -437,6 +446,9 @@ impl Desktop {
                     Some(Ok(pack)) => {
                         self.entries.push(Entry::new(*pack));
                         self.import_result = Some(Ok(41));
+                        if self.tab == 1 && self.settings.is_some() {
+                            self.dialog = Some(ChibiDialog::Add);
+                        }
                         self.refresh_rows();
                     }
                     Some(Err(error)) => {
@@ -447,7 +459,14 @@ impl Desktop {
                 }
             }
             Action::Uninstall(id) => {
-                self.dialog = None;
+                if !matches!(&self.dialog, Some(ChibiDialog::Uninstall(key)) if key == &id)
+                    || pack::is_builtin(&id)
+                    || self.ui.config.favorites.contains(&id)
+                {
+                    return Task::none();
+                }
+                self.close_dialog();
+                self.import_result = None;
                 let tx = self.action_tx.clone();
                 let key = id.clone();
                 let done = Box::new(move |result| {
@@ -949,6 +968,16 @@ impl Desktop {
         }
         task
     }
+    fn close_dialog(&mut self) {
+        self.dialog = match self.dialog.take() {
+            Some(ChibiDialog::Uninstall(_)) => Some(ChibiDialog::Add),
+            _ => {
+                self.import_result = None;
+                None
+            }
+        };
+    }
+
     fn handle(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
         match msg {
@@ -1014,14 +1043,20 @@ impl Desktop {
             Tab(n) => {
                 let _ = self.handle(CommitInput);
                 self.tab = n;
+                self.dialog = None;
                 self.drag = None;
                 if n == 2 && self.ui.config.auto_updates {
                     return self.act(Action::Check);
                 }
                 return Task::none();
             }
-            Confirm(id) => {
-                self.dialog = id;
+            ShowDialog(dialog) => {
+                self.dialog = Some(dialog);
+                self.drag = None;
+                return Task::none();
+            }
+            CloseDialog => {
+                self.close_dialog();
                 return Task::none();
             }
             Drag(i) => {
@@ -1190,9 +1225,10 @@ impl Desktop {
                     if self.ui.panel == Some(id) {
                         return self.dismiss();
                     }
-                    if self.dialog.take().is_none() {
+                    if self.dialog.is_none() {
                         return window::close(id);
                     }
+                    self.close_dialog();
                 }
                 if key == Named::Tab {
                     return if shift {

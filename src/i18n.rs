@@ -50,6 +50,13 @@ impl Catalog {
             .unwrap_or("")
     }
 
+    pub fn by_original<'a>(&'a self, original: &'a str) -> &'a str {
+        self.entries
+            .values()
+            .find(|entry| entry.english == original)
+            .map_or(original, |entry| entry.text.as_str())
+    }
+
     pub fn fault(&self, error: &crate::Fault) -> String {
         let id = match error.code {
             "MAKO-IMPORT-0001" => 83,
@@ -217,6 +224,16 @@ fn parse(text: &str) -> Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn about_table_has_a_translation_for_each_integration() {
+        let catalog = merge(parse(ENGLISH), parse(RUSSIAN));
+        let parts = crate::about::parts();
+        assert!(!parts.is_empty());
+        for part in parts {
+            assert_ne!(catalog.by_original(&part.detail), part.detail);
+        }
+    }
 
     #[test]
     fn russian_catalog_translates_quit() {

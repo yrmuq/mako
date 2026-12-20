@@ -228,6 +228,10 @@ impl Panel {
         let theme = icons::Theme::load();
         for (name, data) in [
             (
+                "edit-delete",
+                include_bytes!("../../ui/icons/edit-delete.svg").as_slice(),
+            ),
+            (
                 "configure",
                 include_bytes!("../../ui/icons/configure.svg").as_slice(),
             ),
@@ -401,53 +405,64 @@ impl Desktop {
             3 if self.dev => self.development(),
             _ => self.general(),
         };
-        let mut base = column![
-            tabs,
-            scroll(container(content).padding([0, 10]).width(Fill)).height(Fill)
-        ]
-        .spacing(12)
-        .padding(12)
-        .height(Fill);
+        let content: El = if matches!(self.tab, 1 | 2) {
+            content
+        } else {
+            scroll(container(content).padding([0, 10]).width(Fill))
+                .height(Fill)
+                .into()
+        };
+        let mut base = column![tabs, content].spacing(12).padding(12).height(Fill);
         if self.tab == 0 || self.tab == 3 {
             base = base.push(self.ui.action(
                 130,
                 Some(if self.tab == 0 { M::Reset } else { M::ResetDev }),
             ));
         }
-        if let Some(id) = &self.dialog {
-            let name = self
-                .entries
-                .iter()
-                .find(|e| e.pack.id == *id)
-                .map_or("", |e| &e.pack.name);
-            let overlay = container(
-                column![
-                    text(name).font(self.ui.bold()),
-                    text(self.ui.tr(59)),
-                    row![
-                        self.ui.action(60, Some(M::Confirm(None))),
-                        self.ui
-                            .action(61, Some(M::Act(Action::Uninstall(id.clone()))))
+        let Some(dialog) = &self.dialog else {
+            return base.into();
+        };
+        let (body, width): (El, u32) = match dialog {
+            ChibiDialog::Add => (self.add_chibi(), 548),
+            ChibiDialog::Uninstall(id) => {
+                let name = self
+                    .entries
+                    .iter()
+                    .find(|e| e.pack.id == *id)
+                    .map_or("", |e| &e.pack.name);
+                (
+                    column![
+                        text(name)
+                            .font(self.ui.bold())
+                            .wrapping(text::Wrapping::WordOrGlyph),
+                        text(self.ui.tr(59)),
+                        row![
+                            self.ui.action(60, Some(M::CloseDialog)),
+                            self.ui
+                                .action(61, Some(M::Act(Action::Uninstall(id.clone()))))
+                        ]
+                        .spacing(8)
                     ]
-                    .spacing(8)
-                ]
-                .spacing(16),
-            )
+                    .spacing(16)
+                    .into(),
+                    420,
+                )
+            }
+        };
+        let overlay = container(body)
             .padding(16)
-            .max_width(420)
+            .max_width(width)
+            .max_height(456)
             .width(Fill)
             .style(|_| frame(self.ui.palette.window, self.ui.palette.frame));
-            let backdrop = mouse_area(
-                container(opaque(overlay))
-                    .padding(12)
-                    .center(Fill)
-                    .style(|_| container::background(Color::BLACK.scale_alpha(0.35))),
-            )
-            .on_press(M::Confirm(None));
-            stack![base, opaque(backdrop)].into()
-        } else {
-            base.into()
-        }
+        let backdrop = mouse_area(
+            container(opaque(overlay))
+                .padding(12)
+                .center(Fill)
+                .style(|_| container::background(Color::BLACK.scale_alpha(0.35))),
+        )
+        .on_press(M::CloseDialog);
+        stack![base, opaque(backdrop)].into()
     }
     fn field<'a>(&self, label: u32, control: impl Into<El<'a>>) -> El<'a> {
         row![
@@ -628,154 +643,248 @@ impl Desktop {
         }
         form.into()
     }
+    fn chibi_status(&self) -> Option<String> {
+        self.import_result.as_ref().map(|result| match result {
+            Ok(id) => self.ui.tr(*id),
+            Err(e) => self.ui.catalog.fault(e),
+        })
+    }
+
     fn chibis(&self) -> El<'_> {
-        let mut body = column![row![
-            container(self.ui.heading(23)).width(Fill),
-            container(self.ui.action(
-                22,
-                (!self.importing && self.removing.is_none()).then_some(M::Act(Action::Import))
-            ))
-            .width(130)
-        ]
-        .align_y(Center)]
-        .spacing(8);
-        if self.ui.scene_unavailable {
-            body = body.push(text(self.ui.tr(148)));
-        }
-        if let Some(result) = &self.import_result {
-            body = body.push(text(match result {
-                Ok(id) => self.ui.tr(*id),
-                Err(e) => self.ui.catalog.fault(e),
-            }));
-        }
         let p = &self.ui.palette;
-        let mut rows = self.favorite_rows();
-        rows.extend(
-            self.entries
-                .iter()
-                .filter(|e| !self.ui.config.favorites.contains(&e.pack.id))
-                .map(|e| self.row(e)),
-        );
-        for (index, r) in rows.iter().enumerate() {
-            let active = self.drag.is_some_and(|(_, to)| to == index);
-            let label = row![
-                image(r.face.clone()).width(50).height(50),
-                text(r.name.clone()).width(Fill)
+        let mut rows = column![].spacing(6).padding([0, 8]);
+        if self.ui.scene_unavailable {
+            rows = rows.push(text(self.ui.tr(148)));
+        }
+        if self.dialog.is_none() {
+            if let Some(status) = self.chibi_status() {
+                rows = rows.push(text(status));
+            }
+        }
+        if self.ui.rows.is_empty() {
+            rows = rows.push(text(self.ui.tr(24)));
+        }
+        for (index, r) in self.ui.rows.iter().enumerate() {
+            let body = row![
+                image(r.face.clone()).width(46).height(46),
+                text(&r.name)
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph),
             ]
-            .spacing(12)
+            .spacing(14)
             .align_y(Center);
-            let label: El = if r.added {
-                mouse_area(label)
-                    .interaction(iced::mouse::Interaction::Grab)
-                    .on_press(M::Drag(index))
-                    .into()
-            } else {
-                label.into()
-            };
-            let mut controls = row![label].align_y(Center).spacing(10);
+            let area = mouse_area(container(body).width(Fill).center_y(56))
+                .interaction(iced::mouse::Interaction::Grab)
+                .on_press(M::Drag(index));
+            let remove = button(
+                container(text("×").size(21).color(Color::from_rgb8(218, 68, 83))).center(32),
+            )
+            .padding(0)
+            .on_press(M::Act(Action::Favorite(r.id.clone(), false)))
+            .style(move |_, s| button_style(p, s, false, ButtonKind::Tool));
+            let target = self.drag.is_some_and(|(_, to)| to == index);
+            let card = container(row![area, remove].spacing(10).align_y(Center))
+                .padding(iced::Padding {
+                    left: 16.,
+                    right: 8.,
+                    top: 1.,
+                    bottom: 1.,
+                })
+                .style(move |_| {
+                    if target {
+                        frame(p.button_hover, p.inactive)
+                    } else {
+                        frame(p.button, p.frame)
+                    }
+                });
+            rows = rows.push(mouse_area(card).on_enter(M::Hover(index)));
+        }
+        let idle = !self.importing && self.removing.is_none();
+        column![
+            scroll(rows).height(Fill),
+            row![
+                self.ui.action(22, idle.then_some(M::Act(Action::Import))),
+                self.ui
+                    .action(18, idle.then_some(M::ShowDialog(ChibiDialog::Add)))
+            ]
+            .spacing(8)
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn add_chibi(&self) -> El<'_> {
+        let p = &self.ui.palette;
+        let mut rows = column![].spacing(6).padding([0, 8]);
+        let mut empty = true;
+        for r in self
+            .entries
+            .iter()
+            .map(|e| self.row(e))
+            .filter(|r| !r.added)
+        {
+            empty = false;
+            let body = row![
+                image(r.face).width(38).height(38),
+                text(r.name)
+                    .width(Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+                text(self.ui.tr(18))
+            ]
+            .align_y(Center)
+            .spacing(10);
+            let select = button(body)
+                .width(Fill)
+                .padding(9)
+                .on_press_maybe(
+                    self.removing
+                        .is_none()
+                        .then(|| M::Act(Action::Favorite(r.id.clone(), true))),
+                )
+                .style(move |_, s| button_style(p, s, false, ButtonKind::Control));
+            let mut item = row![select].align_y(Center).spacing(6);
             if !r.builtin && !self.ui.scene_unavailable {
-                controls = controls.push(
-                    button(text("×").size(21).color(Color::from_rgb8(215, 60, 55)))
-                        .on_press(M::Confirm(Some(r.id.clone())))
+                item = item.push(
+                    button(container(self.ui.icon("edit-delete", 20, p.text)).center(32))
+                        .padding(0)
+                        .on_press_maybe(
+                            self.removing
+                                .is_none()
+                                .then_some(M::ShowDialog(ChibiDialog::Uninstall(r.id))),
+                        )
                         .style(move |_, s| button_style(p, s, false, ButtonKind::Tool)),
                 );
             }
-            controls = controls.push(
-                button(
-                    text(if r.added { "−" } else { "+" })
-                        .size(18)
-                        .center()
-                        .width(22),
-                )
-                .on_press(M::Act(Action::Favorite(r.id.clone(), !r.added)))
-                .style(move |_, s| button_style(p, s, false, ButtonKind::Control)),
-            );
-            let card = container(controls)
-                .padding([5, 12])
-                .style(move |_| frame(if active { p.button_hover } else { p.button }, p.frame));
-            if r.added {
-                body = body.push(mouse_area(card).on_enter(M::Hover(index)));
-            } else {
-                body = body.push(card);
-            }
+            rows = rows.push(item);
         }
-        body.into()
+        if empty {
+            rows = rows.push(text(self.ui.tr(149)));
+        }
+        let mut body = column![self.ui.heading(23), scroll(rows).height(Fill)].spacing(10);
+        if let Some(status) = self.chibi_status() {
+            body = body.push(text(status));
+        }
+        body.push(self.ui.action(33, Some(M::CloseDialog))).into()
     }
+
     fn link(label: String, url: String) -> El<'static> {
-        button(text(label))
-            .style(button::text)
-            .padding(1)
+        button(text(label).wrapping(text::Wrapping::WordOrGlyph))
+            .style(|theme: &Theme, s| button::Style {
+                text_color: theme.extended_palette().primary.strong.color,
+                ..button::text(theme, s)
+            })
+            .padding(0)
             .on_press(M::Act(Action::Link(url)))
             .into()
     }
     fn about(&self) -> El<'_> {
-        let logo = self.ui.config.logo_size;
-        let mut content = column![
-            container(
-                button(
-                    image(image::Handle::from_bytes(
-                        include_bytes!("../../assets/logo.webp").as_slice()
-                    ))
-                    .width(logo)
-                    .height(logo)
-                )
-                .style(button::text)
-                .on_press(M::Act(Action::Logo))
-            )
-            .center_x(Fill),
-            text(format!("mako {}", env!("CARGO_PKG_VERSION")))
-                .font(self.ui.bold())
-                .center()
-                .width(Fill),
-            self.field(
-                27,
-                Self::link("GitHub".into(), "https://github.com/yrmuq/mako".into())
-            ),
-            self.field(
-                28,
-                Self::link(
-                    "GPL-3.0-only".into(),
-                    "https://github.com/yrmuq/mako/blob/main/LICENSE".into()
-                )
-            ),
-            self.ui.action(
-                35,
-                self.updating.can_check().then_some(M::Act(Action::Check))
-            )
+        use updates::Status::*;
+        let repo = "https://github.com/yrmuq/mako";
+        let cfg = &self.ui.config;
+        let padding = if cfg.settings_width < 540 { 12. } else { 23. };
+        let width = cfg.settings_width as f32 - 24. - 2. * padding;
+        let narrow = width < 470.;
+        let logo = svg(svg::Handle::from_memory(
+            include_bytes!("../../resources/icon.svg").as_slice(),
+        ))
+        .width(cfg.logo_size as f32)
+        .height(cfg.logo_size as f32);
+        let branding = column![
+            mouse_area(logo).on_press(M::Act(Action::Logo)),
+            text("mako").font(self.ui.bold()).size(16)
         ]
-        .spacing(9);
-        match &self.updating {
-            Status::Idle => {}
-            Status::Checking => content = content.push(text(self.ui.tr(36))),
-            Status::Current => content = content.push(text(self.ui.tr(37))),
-            Status::Available(v) => {
-                content = content.push(Self::link(
-                    format!("{} {v}", self.ui.tr(34)),
-                    "https://github.com/yrmuq/mako/releases/latest".into(),
-                ))
-            }
-            Status::Failed(e) => content = content.push(text(self.ui.catalog.fault(e))),
-        }
-        content = content.push(self.ui.heading(143)).push(
+        .align_x(Center)
+        .spacing(8)
+        .width(Fill);
+        let mut info = column![
             row![
-                container(self.ui.heading(30)).width(Length::FillPortion(3)),
-                container(self.ui.heading(31)).width(Length::FillPortion(4)),
-                container(self.ui.heading(32)).width(Length::FillPortion(5))
+                text(format!("{}:", self.ui.tr(27))),
+                Self::link("github".into(), repo.into())
             ]
-            .spacing(8),
-        );
-        for part in &self.parts {
-            content = content.push(
-                row![
-                    text(&part.name).width(Length::FillPortion(3)),
-                    container(Self::link(part.upstream.clone(), part.url.clone()))
-                        .width(Length::FillPortion(4)),
-                    text(&part.detail).width(Length::FillPortion(5))
-                ]
-                .spacing(8),
-            );
+            .spacing(6)
+            .align_y(Center),
+            row![
+                text(format!("{}:", self.ui.tr(28))),
+                Self::link("GPL-3.0-only".into(), format!("{repo}/blob/main/LICENSE"))
+            ]
+            .spacing(6)
+            .align_y(Center)
+        ]
+        .spacing(8)
+        .width(Fill);
+        let version = text(format!("{}: {}", self.ui.tr(29), env!("CARGO_PKG_VERSION")));
+        if !cfg.auto_updates || matches!(self.updating, Failed(_)) {
+            let check = button(text(self.ui.tr(35)).center())
+                .padding([5, 8])
+                .style(|_, s| button_style(&self.ui.palette, s, false, ButtonKind::Control))
+                .on_press_maybe(
+                    (!matches!(self.updating, Checking)).then_some(M::Act(Action::Check)),
+                );
+            if width >= 680. || narrow && width >= 340. {
+                info = info.push(row![version, check].spacing(6).align_y(Center));
+            } else {
+                info = info.push(version).push(check);
+            }
+        } else {
+            info = info.push(version);
         }
-        content.into()
+        let status = match &self.updating {
+            Idle => None,
+            Checking => Some(text(self.ui.tr(36))),
+            Current => Some(text(self.ui.tr(37)).color(Color::from_rgb8(39, 174, 96))),
+            Available(v) => Some(text(format!("{}: {v}", self.ui.tr(39)))),
+            Failed(e) => Some(text(self.ui.catalog.fault(e))),
+        };
+        if let Some(status) = status {
+            info = info.push(status);
+        }
+        if matches!(self.updating, Available(_)) {
+            info = info.push(self.ui.action(
+                34,
+                Some(M::Act(Action::Link(format!("{repo}/releases/latest")))),
+            ));
+        }
+        let header: El = if narrow {
+            column![branding, info].spacing(16).into()
+        } else {
+            row![branding, info].spacing(20).align_y(Center).into()
+        };
+        let line = |a: El<'static>, b: El<'static>, c: El<'static>| {
+            row![
+                container(a).width((width * 0.30).min(106.)),
+                container(b).width((width * 0.30).min(154.)),
+                container(c).width(Fill)
+            ]
+            .spacing(8)
+            .align_y(Center)
+        };
+        let label = |s: String| text(s).wrapping(text::Wrapping::WordOrGlyph);
+        let heading = |id| label(self.ui.tr(id)).font(self.ui.bold()).into();
+        let mut table = column![
+            line(heading(30), heading(31), heading(32)),
+            iced::widget::rule::horizontal(1)
+        ]
+        .spacing(5)
+        .width(Fill);
+        for part in &self.parts {
+            table = table
+                .push(line(
+                    text(part.name.clone())
+                        .wrapping(text::Wrapping::WordOrGlyph)
+                        .into(),
+                    Self::link(part.upstream.clone(), part.url.clone()),
+                    label(self.ui.catalog.by_original(&part.detail).to_owned()).into(),
+                ))
+                .push(iced::widget::rule::horizontal(1));
+        }
+        scroll(
+            column![header, table]
+                .spacing(self.ui.font_size.0 * 2. + 16.)
+                .padding([23., padding])
+                .width(Fill),
+        )
+        .height(Fill)
+        .into()
     }
     fn development(&self) -> El<'_> {
         let c = &self.ui.config;
