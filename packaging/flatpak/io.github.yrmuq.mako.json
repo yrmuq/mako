@@ -1,0 +1,47 @@
+{
+  "app-id": "io.github.yrmuq.mako",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
+  "command": "mako",
+  "finish-args": [
+    "--share=network",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--filesystem=xdg-config/autostart:create",
+    "--share=ipc",
+    "--filesystem=xdg-config/kdeglobals:ro",
+    "--filesystem=xdg-config/gtk-3.0/settings.ini:ro",
+    "--filesystem=xdg-data/icons:ro",
+    "--filesystem=~/.icons:ro",
+    "--talk-name=org.kde.StatusNotifierWatcher",
+    "--filesystem=xdg-config/plasma-org.kde.plasma.desktop-appletsrc:ro",
+    "--filesystem=xdg-config/plasmashellrc:ro",
+    "--talk-name=org.kde.KWin"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {"CARGO_HOME": "/run/build/mako/cargo"}
+  },
+  "modules": [{
+    "name": "mako",
+    "buildsystem": "simple",
+    "build-commands": [
+      "cargo build --offline --locked --release",
+      "install -Dm755 target/release/mako /app/bin/mako",
+      "install -Dm644 packaging/io.github.yrmuq.mako.desktop /app/share/applications/io.github.yrmuq.mako.desktop",
+      "sed -i 's/Icon=mako/Icon=io.github.yrmuq.mako/' /app/share/applications/io.github.yrmuq.mako.desktop",
+      "install -Dm644 resources/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.yrmuq.mako.svg",
+      "install -d /app/share/mako/languages /app/share/doc/mako",
+      "cp languages/*.ini /app/share/mako/languages/",
+      "install -Dm644 packaging/flatpak/io.github.yrmuq.mako.metainfo.xml /app/share/metainfo/io.github.yrmuq.mako.metainfo.xml",
+      "cp LICENSE NOTICE ui/icons/COPYING /app/share/doc/mako/"
+    ],
+    "sources": [{
+      "type": "dir",
+      "path": "../..",
+      "skip": [".git", "shared-ci", "target", "dist", ".flatpak-builder", "flatpak-build", "flatpak-repo", "packaging/appimage/build"]
+    }]
+  }]
+}

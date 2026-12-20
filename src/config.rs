@@ -72,6 +72,17 @@ impl PrecipitationMode {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    pub autostart: bool,
+    pub tray_animations: bool,
+    pub auto_updates: bool,
+    pub tiles: bool,
+    pub lock_window_size: bool,
+    pub settings_width: u32,
+    pub settings_height: u32,
+    pub logo_size: u32,
+    pub panel_position: u32,
+    pub panel_scale: u32,
+    pub tile_columns: u32,
     pub preview_date: Option<crate::season::Date>,
     pub language: LanguagePref,
     pub theme: ThemePref,
@@ -90,6 +101,17 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            autostart: true,
+            tray_animations: true,
+            auto_updates: false,
+            tiles: true,
+            lock_window_size: false,
+            settings_width: 600,
+            settings_height: 650,
+            logo_size: 96,
+            panel_position: 0,
+            panel_scale: 100,
+            tile_columns: 3,
             preview_date: None,
             language: LanguagePref::System,
             theme: ThemePref::System,
@@ -130,6 +152,44 @@ impl Settings {
             let raw = value.trim();
             let value = raw.trim_matches('"');
             match key.trim() {
+                "autostart" => settings.autostart = value.parse().unwrap_or(settings.autostart),
+                "tray_animations" => {
+                    settings.tray_animations = value.parse().unwrap_or(settings.tray_animations)
+                }
+                "auto_updates" => {
+                    settings.auto_updates = value.parse().unwrap_or(settings.auto_updates)
+                }
+                "tiles" => settings.tiles = value.parse().unwrap_or(settings.tiles),
+                "lock_window_size" => {
+                    settings.lock_window_size = value.parse().unwrap_or(settings.lock_window_size)
+                }
+                "settings_width" => {
+                    settings.settings_width = value
+                        .parse()
+                        .unwrap_or(settings.settings_width)
+                        .clamp(360, 2200)
+                }
+                "settings_height" => {
+                    settings.settings_height = value
+                        .parse()
+                        .unwrap_or(settings.settings_height)
+                        .clamp(240, 1800)
+                }
+                "logo_size" => {
+                    settings.logo_size = value.parse().unwrap_or(settings.logo_size).clamp(32, 256)
+                }
+                "panel_position" => {
+                    settings.panel_position =
+                        value.parse().unwrap_or(settings.panel_position).clamp(0, 8)
+                }
+                "panel_scale" => {
+                    settings.panel_scale =
+                        value.parse().unwrap_or(settings.panel_scale).clamp(50, 200)
+                }
+                "tile_columns" => {
+                    settings.tile_columns =
+                        value.parse().unwrap_or(settings.tile_columns).clamp(3, 6)
+                }
                 "language" => {
                     settings.language = match value {
                         "en" => LanguagePref::En,
@@ -211,7 +271,7 @@ impl Settings {
         let weather_location =
             serde_json::to_string(&weather_location).expect("quoted config string");
         let body = format!(
-            "language = \"{}\"\ntheme = \"{}\"\ninput_mode = \"{}\"\nchibi = \"{}\"\nscale = \"{}\"\nwidth = {}\nheight = {}\nfavorites = \"{}\"\nprecipitation = \"{}\"\nweather_location = {}\nsnow_size = {}\nsnow_speed = {}\n",
+            "language = \"{}\"\ntheme = \"{}\"\ninput_mode = \"{}\"\nchibi = \"{}\"\nscale = \"{}\"\nwidth = {}\nheight = {}\nfavorites = \"{}\"\nprecipitation = \"{}\"\nweather_location = {}\nsnow_size = {}\nsnow_speed = {}\nautostart = {}\ntray_animations = {}\nauto_updates = {}\ntiles = {}\nlock_window_size = {}\nsettings_width = {}\nsettings_height = {}\nlogo_size = {}\npanel_position = {}\npanel_scale = {}\ntile_columns = {}\n",
             match self.language {
                 LanguagePref::System => "system",
                 LanguagePref::En => "en",
@@ -236,6 +296,17 @@ impl Settings {
             weather_location,
             self.snow_size,
             self.snow_speed,
+            self.autostart,
+            self.tray_animations,
+            self.auto_updates,
+            self.tiles,
+            self.lock_window_size,
+            self.settings_width,
+            self.settings_height,
+            self.logo_size,
+            self.panel_position,
+            self.panel_scale,
+            self.tile_columns,
         );
         let temporary = (|| -> io::Result<_> {
             let mut file = tempfile::NamedTempFile::new_in(parent)?;
@@ -579,5 +650,82 @@ thickness=80
         assert_eq!(panel_inset("", "", None), 0.0);
         assert_eq!(panel_inset(applets, shell, Some(1)), 0.0);
         assert_eq!(panel_inset(applets, shell, Some(0)), 52.0);
+    }
+}
+
+pub fn autostart_path() -> PathBuf {
+    desktop_config_home().join("autostart/io.github.yrmuq.mako.desktop")
+}
+
+fn launch_command() -> std::io::Result<String> {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return Ok("flatpak run io.github.yrmuq.mako".into());
+    }
+    let exe = match std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()?,
+    };
+    let path = exe
+        .to_str()
+        .filter(|s| !s.contains(['\n', '\r']))
+        .ok_or_else(|| std::io::Error::other("Invalid executable path"))?;
+    let mut quoted = String::new();
+    for ch in path.chars() {
+        match ch {
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                quoted.push_str(r"\\");
+                quoted.push(ch);
+            }
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(ch),
+        }
+    }
+    Ok(format!("\"{quoted}\""))
+}
+
+pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result<()> {
+    if !enabled {
+        return match fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+    }
+    let command = launch_command()?;
+    let entry = format!("[Desktop Entry]\nType=Application\nName=mako\nExec={command}\nIcon=io.github.yrmuq.mako\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n");
+    if fs::read_to_string(path).is_ok_and(|s| s == entry) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, entry)
+}
+
+pub fn home() -> PathBuf {
+    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+impl ThemePref {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::System => "system",
+        }
+    }
+}
+#[cfg(test)]
+mod tray_tests {
+    use super::*;
+    #[test]
+    fn legacy_settings_keep_the_roster_and_get_tray_defaults() {
+        let c = Settings::from_config("language = \"ru\"\nfavorites = \"\"\nwidth = 110");
+        assert_eq!(c.language, LanguagePref::Ru);
+        assert!(c.favorites.is_empty());
+        assert_eq!(c.width, 110);
+        assert!(c.autostart && c.tray_animations && !c.auto_updates);
+        let c=Settings::from_config("tile_columns = 0\npanel_scale = 300\nautostart = false\ntray_animations = false\nauto_updates = true");
+        assert_eq!((c.tile_columns, c.panel_scale), (3, 200));
+        assert!(!c.autostart && !c.tray_animations && c.auto_updates);
     }
 }

@@ -1,5 +1,9 @@
-The AppImage bundles the mako binary, its language catalogs and the Breeze
-controls for the tray panel. See Breeze-LICENSE.txt in the AppImage.
-The AppImage also bundles the X11 XKB, cursor, input, and rendering extensions
-loaded by the windowing toolkit.
-Wayland, libxkbcommon, OpenGL drivers and Fontconfig are provided by the host.
+mako AppImage
+Copyright (C) 2026 yrmuq
+SPDX-License-Identifier: GPL-3.0-or-later
+
+mako uses iced, iced_exwlshell and tiny-skia for windows and ksni for the tray.
+See LICENSE, NOTICE, README.md and COPYING for source component licenses.
+The Rust libraries are linked into the binary. The shared libraries bundled
+beside it are listed in LIBS.txt; their Debian copyright files are included
+in system-licenses/. glibc, display transports and GPU drivers stay on the host.

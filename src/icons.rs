@@ -5,12 +5,17 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use slint::Image;
+#[derive(Clone)]
+pub enum Graphic {
+    Svg(iced::widget::svg::Handle),
+    Bitmap(iced::widget::image::Handle),
+}
 
 use crate::config::{desktop_config_home, ini_value};
 
+#[derive(Clone)]
 pub struct Icon {
-    pub image: Image,
+    pub image: Graphic,
     pub tint: bool,
 }
 
@@ -50,6 +55,9 @@ impl Theme {
                 .filter(|p| p.is_absolute())
                 .map(|p| p.join("icons")),
         );
+        if std::env::var_os("FLATPAK_ID").is_some() {
+            roots.insert(0, PathBuf::from("/run/host/share/icons"));
+        }
         Self {
             name: name.into(),
             roots,
@@ -65,12 +73,12 @@ impl Theme {
             let svg = fs::read(path).ok()?;
             let tint = symbolic_svg(&String::from_utf8_lossy(&svg));
             Some(Icon {
-                image: Image::load_from_svg_data(&svg).ok()?,
+                image: Graphic::Svg(iced::widget::svg::Handle::from_memory(svg)),
                 tint,
             })
         } else {
             Some(Icon {
-                image: Image::load_from_path(&path).ok()?,
+                image: Graphic::Bitmap(iced::widget::image::Handle::from_path(path)),
                 tint: false,
             })
         }
@@ -89,13 +97,24 @@ impl Theme {
             .flat_map(|key| list(ini_value(&index, "Icon Theme", key)))
             .filter(|dir| relative(Path::new(dir)))
             .collect();
-        dirs.sort_by_key(|dir| {
-            let size = ini_value(&index, dir, "Size")
-                .and_then(|v| v.parse::<i32>().ok())
-                .unwrap_or(22);
-            let scale = ini_value(&index, dir, "Scale")
-                .and_then(|v| v.parse::<i32>().ok())
-                .unwrap_or(1);
+
+        let mut sections = std::collections::HashMap::new();
+        let mut section = "";
+        for line in index.lines().map(str::trim) {
+            if let Some(title) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                section = title;
+            } else if let Some((key, value)) = line.split_once('=') {
+                if let Ok(n) = value.trim().parse::<i32>() {
+                    match key.trim() {
+                        "Size" => sections.entry(section).or_insert((22, 1)).0 = n,
+                        "Scale" => sections.entry(section).or_insert((22, 1)).1 = n,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        dirs.sort_by_cached_key(|dir| {
+            let (size, scale) = sections.get(dir).copied().unwrap_or((22, 1));
             (scale != 1, size.abs_diff(22))
         });
         for dir in dirs {

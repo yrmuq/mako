@@ -2,6 +2,11 @@
 
 ## Required Behavior
 
+- Use KWin only for work area and fullscreen reports. The tray uses its own layer-shell surface and the scene keeps a separate input region.
+- The tray plus and minus change live copies. The Chibis controls change the quick list independently.
+- Preserve the existing TOML preferences, installed ZIPs and saved scene on upgrade. Preserve explicit opt-outs from KDE autostart and tray animation.
+- Use manual update checks by default and reserve the accent border for the selected settings tab.
+
 - On a Wayland session the process must not open an X11 display. Falling back to `XWayland` hides a broken native backend.
 - On an X11 session the process must not connect to a Wayland socket.
 - Keep the original Bear girl skeleton for chibi ZIPs without `body` so custom drawings still fit. Changes to the built-in Bear girl rig belong in `resources/bear-girl/builtin-body`. A ZIP without `anima` uses the bundled animations.
@@ -29,6 +34,8 @@
 
 ## External Compatibility Constraints
 
+- Verify the last signed 0.9.0 Flatpak reference during the first move from the flatpak subdirectory to the Pages root. Keep the signing key, remote name, app ID and stable branch unchanged.
+
 - KWin Wayland placement uses `zwlr_layer_shell_v1`. A normal toplevel is stacked and focused like an application window, so the pet cannot use one.
 - Keep the AppImage font libraries on the host so Fontconfig reads configuration files from the same distribution and version.
 - The dev draft stays unpublished, so GitHub's get-release-by-tag endpoint does not return it. Update that release by listing releases and using its id.
@@ -37,5 +44,5 @@
 
 ## Compatibility Workarounds
 
-- Prefer FemtoVG for transparent tray corners. Fall back to the software renderer on Wayland without libwayland-egl because glutin cannot create the settings window there.
-- KWin can announce a tray popup before its Wayland class or title arrives. Subscribe to class and caption changes as well as the initial window event.
+- Use the Settings portal for live color changes. Flatpak may keep an old file after Plasma replaces kdeglobals.
+- Keep the iced text clipping, Wayland resize and alpha patches until upstream reliably handles partial menu redraws and transparent panels.

@@ -20,18 +20,19 @@
 - `src/rag.rs` — suspended and free ragdoll motion, joint limits and landing pose.
 - `src/i18n.rs` — `languages/*.ini` catalogs and system-language detection.
 - `src/config.rs` — XDG preferences, single-instance activation and host desktop configuration paths.
-- `src/appearance.rs` — KDE colors and fonts for settings and the tray panel.
+- `src/theme.rs` and `src/theme/portal.rs` — KDE colors and fonts for settings and the tray panel.
 - `src/about.rs` and `src/updates.rs` — attribution, Dev activation, GitHub release checks and portal links.
-- `src/desktop.rs` and `ui/app.slint` — tray, quick panel, preferences and ZIP import.
+- `src/desktop.rs` and `src/desktop/ui.rs` — tray, quick panel, preferences and ZIP import.
+- `src/desktop/layer.rs`, `shell.rs`, `motion.rs` and `viewport.rs` — layer-shell and native tray windows, output placement, animation and input regions.
 - `src/icons.rs` — desktop icon-theme lookup and symbolic icon tint detection.
-- `src/place.rs` and `ui/place.js` — tray popup positioning, per-output work areas and fullscreen tracking on KWin.
+- `src/place.rs` and `ui/place.js` — per-output work areas and fullscreen tracking on KWin.
 - `src/game.rs` — live chibi instances, pointer routing and swept body collisions.
 - `src/app.rs` — pointer gestures and geometry for one chibi.
 - `src/host_wayland.rs` — one anchored KWin layer, input limited to interactive chibis and props, shared-memory buffer.
 - `src/host_x11.rs` — X11 monitor layout, one override-redirect ARGB window per chibi and composited overlays.
 - `src/x11_input.rs` — EWMH/RandR fullscreen detection and X Shape input regions.
 - `packaging/appimage/` — `x86_64` AppImage packaging, update metadata and native session checks.
-- `packaging/flatpak/` — `x86_64` Flatpak manifest, signed repository, installer reference, and installation and update checks.
-- `packaging/draft.sh` — updates the untagged-version `dev` draft after a dev build.
-- `packaging/ci/` and `.github/workflows/` — change classification, feature and weekly stable releases, the dependency queue, and branch synchronization.
-- `.github/workflows/trivy.yml` — read-only Trivy scans and the exact-commit release gate. `trivy-scheduled.yml` scans `main` and proposes dependency fixes and waiver cleanup.
+- `packaging/flatpak/` — x86_64 Flatpak manifest, SDK build, public key and signature checks.
+- `packaging/tests/` — native display sessions, system color changes, Plasma tray and Gear Lever upgrades.
+- `.github/project.yml`, `.github/workflows/` and `renovate.json` — desktop profile, shared checks, development drafts, stable publication, signed Pages updates, Renovate and Trivy.
+- `third_party/` — patched iced and softbuffer dependencies.

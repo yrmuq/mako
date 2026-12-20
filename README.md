@@ -8,14 +8,14 @@
 ---
 
 > [!NOTE]
-> **Active Development:** `mako` changes frequently and may contain bugs. To restore default preferences, close mako and delete `$XDG_CONFIG_HOME/mako/config.toml` (defaults to `~/.config/mako/config.toml`).
+> Mako is in active development. Older preferences may behave differently. Use **Reset** in General or Dev to restore defaults for that tab.
 
 > [!WARNING]
-> The settings and tray panel incorporate code from [yrmuq/shinpi](https://github.com/yrmuq/shinpi) under `GPL-3.0-only`. See [NOTICE](NOTICE) for attribution.
+> The tray panel and settings incorporate code from [Shinpi](https://github.com/yrmuq/shinpi) and [Yoin](https://github.com/yrmuq/yoin). See [NOTICE](NOTICE) for attribution.
 
 ---
 
-`mako` is a desktop pet for KDE Plasma with animated characters that interact with the desktop and each other. It uses Rust and Slint for its tray controls and preferences, and runs natively on Wayland and X11. Each frame is drawn from separate parts on a skeleton.
+`mako` is a desktop pet for KDE Plasma with animated characters that interact with the desktop and each other. Its Rust simulation runs independently of the iced tray panel and settings so closing the controls keeps the scene alive. Each frame is drawn from separate parts on a skeleton.
 
 <p align="center">
   <img src="assets/screenshot.webp" alt="screenshot" width="59%">
@@ -27,7 +27,8 @@
 
 - Bear girl, Lion girl and Turtle boy, with separately animated body parts and point-based mouse grabs.
 - Multiple live chibis, ZIP character packs and a quick list in the KDE tray.
-- English and Russian settings with native Wayland and X11 support.
+- Native Wayland and X11 support with English and Russian controls that follow the Plasma theme.
+- Local scene storage, seasonal events and optional weather from Open-Meteo.
 
 <p align="center">
   <img src="assets/readme-poster.webp" alt="Lion girl, Bear girl and Turtle boy on a desktop ledge" width="620">
@@ -45,10 +46,11 @@ Starting mako again opens the running instance’s settings. If a scene is damag
 | Left button | Grab a chibi by its visible silhouette. Flick to throw and tumble or throw down for a series of diminishing bounces. |
 | Tray icon | Open the quick panel. Use `+` or `−` to add or remove one copy of a chibi. |
 | Gear and pin | Open Settings or keep the quick panel open when it loses focus. |
-| General | Choose the language, theme, interaction mode and precipitation. The Size slider shows the chibi's base height in logical pixels, including its Dev height proportion. The default height is 99 px at 100% Width and Height. |
+| General → Appearance | Select a language, theme, list or square tiles, 3–6 columns, panel scale, animation and position. Automatic placement follows the tray click. Start with KDE and tray animations are on by default. |
+| General → Scene and Weather | Choose interaction mode and precipitation. The Size slider shows the chibi's base height in logical pixels, including its Dev height proportion. The default height is 99 px at 100% Width and Height. |
 | Chibis | Use `+` and `−` on a tile to add or remove a chibi in the tray list. Drag a marked tile to reorder it. A red `×` opens the confirmation for uninstalling a custom chibi and removing its active copies. |
-| About | View the project details and check for updates. Click the logo five times to reveal Dev. |
-| Dev | Adjust chibi proportions and snowfall from 25% to 200%. Set a custom day, month and year to try a separate scene for the current session. Triggering Santa, the UFO, the ceiling hand, a falling star or a rift starts a temporary scene automatically. Turn off the custom date or hide Dev to restore the ordinary scene. The hand moves a chibi to another spot on the same monitor. |
+| About | View the project details and check for updates. Click the logo five times to reveal or hide Dev. |
+| Dev | Set the window dimensions, lock the window size, adjust the logo or enable automatic update checks. Checks are manual by default. Adjust chibi proportions and snowfall from 25% to 200%. Set a custom day, month and year to try a separate scene for the current session. Triggering Santa, the UFO, the ceiling hand, a falling star or a rift starts a temporary scene automatically. Turn off the custom date or hide Dev to restore the ordinary scene. The hand moves a chibi to another spot on the same monitor. |
 
 | Interaction mode | Pointer input |
 | --- | --- |
@@ -78,7 +80,7 @@ From September 1 to November 19, the On precipitation mode brings rain for 3–7
 
 The active chibis, winter objects and fir are saved to `$XDG_STATE_HOME/mako/scene.json` (default `~/.local/state/mako/scene.json`). Chibis start on the floor. Snow piles, walls and snowmen keep their places and progress until the snow season ends. The sled keeps its position and completed ride count.
 
-The system language follows `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`. The system theme follows the KDE color scheme. The config stores the quick-list order, language, theme, overall scale and proportions.
+The system language follows `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`. The system theme follows the KDE color scheme. Preferences stay in `$XDG_CONFIG_HOME/mako/config.toml` (default `~/.config/mako/config.toml`). Reset preserves installed characters, quick-list order and the saved scene.
 
 ### Character archives
 
@@ -113,17 +115,24 @@ Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$X
 
 ### Release Scheme
 
-`X.Y.0` releases come from feature development. Weekly `X.Y.Z` releases with `Z > 0` contain automated dependency and security patches when program changes are ready. See the [latest stable release](https://github.com/yrmuq/mako/releases/latest) and [all releases](https://github.com/yrmuq/mako/releases). The development `AppImage` is available in the unpublished `dev` draft.
+Breaking changes raise the major version, new features raise the minor version and fixes raise the patch version. Eligible weekly dependency and security releases also raise the patch version. See the [latest stable release](https://github.com/yrmuq/mako/releases/latest) and [all releases](https://github.com/yrmuq/mako/releases). Each release includes `SHA256SUMS`.
 
 ### AppImage
 
-Download the `x86_64` AppImage from the [latest stable release](https://github.com/yrmuq/mako/releases/latest) or [release archive](https://github.com/yrmuq/mako/releases). It requires Linux with glibc 2.43 or newer and KDE Plasma. A native Wayland session needs `zwlr_layer_shell_v1`, which KWin 6.7 provides. Current builds are tested on Ubuntu 26.04 and Fedora 45.
+Download the `x86_64` AppImage from the [latest stable release](https://github.com/yrmuq/mako/releases/latest) or [release archive](https://github.com/yrmuq/mako/releases). It requires Linux with glibc 2.43 or newer and KDE Plasma. Wayland requires `zwlr_layer_shell_v1` to display characters. Without it, the controls open in regular windows and the scene stays offline. The KWin script reports the work area and fullscreen state for each monitor. Current builds are tested on Ubuntu 26.04 and Fedora 45.
 
 Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). Its embedded update metadata points to the release's `.zsync` file for stable updates. Development drafts have no update channel.
 
 ### Flatpak
 
-Install [`Mako.flatpakref`](https://yrmuq.github.io/mako/Mako.flatpakref) from the signed GitHub Pages repository. The installer and the standalone `Mako-x86_64.flatpak` bundle are also available on GitHub Releases. Flathub provides its Freedesktop runtime. Use [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) to manage the installation. Update with your software manager or run `flatpak update io.github.yrmuq.mako` for installations from the signed repository. To install the standalone bundle, run `flatpak install ./Mako-x86_64.flatpak`.
+Download [Mako.flatpakref](https://github.com/yrmuq/mako/releases/latest/download/Mako.flatpakref) from GitHub Releases and open it in your software manager. Flathub supplies the Freedesktop runtime. Use `flatpak update io.github.yrmuq.mako` or a software manager for updates. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed applications. The standalone `Mako-x86_64.flatpak` bundle is also available for manual installation.
+
+When upgrading from 0.9.0 or earlier, wait until the first release using the new repository address is published. Then change the URL once. This keeps the existing signing key and local data. Replace `--user` with `--system` for a system installation.
+
+```sh
+flatpak remote-modify --user --url=https://yrmuq.github.io/mako/ mako
+flatpak update --user io.github.yrmuq.mako
+```
 
 ---
 
@@ -133,7 +142,12 @@ Install [`Mako.flatpakref`](https://yrmuq.github.io/mako/Mako.flatpakref) from t
 
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |
-| Slint | [slint-ui/slint](https://github.com/slint-ui/slint) | `GPL-3.0-only` | Tray panel and preferences. |
+| `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
+| `iced_tiny_skia` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Text clipping in scrollable menus. |
+| `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
+| `iced_exwlshell` | [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop) | `MIT` | Wayland tray panel. |
+| `softbuffer` | [rust-windowing/softbuffer](https://github.com/rust-windowing/softbuffer) | `MIT OR Apache-2.0` | Wayland buffers with transparency. |
+| Yoin | [yrmuq/yoin](https://github.com/yrmuq/yoin) | `GPL-3.0-or-later` | Window placement, controls and packaging. |
 | Breeze | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Tray panel controls. |
 | shinpi | [yrmuq/shinpi](https://github.com/yrmuq/shinpi) | `GPL-3.0-only` | Tray and preferences layout. |
 | `ksni` | [iovxw/ksni](https://github.com/iovxw/ksni) | `Unlicense` | StatusNotifier tray icon. |

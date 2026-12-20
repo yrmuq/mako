@@ -15,5 +15,8 @@
   <screenshots>
     <screenshot type="default"><image>https://raw.githubusercontent.com/yrmuq/mako/main/assets/screenshot.webp</image></screenshot>
   </screenshots>
+  <releases>
+    <release version="0.9.0"/>
+  </releases>
   <content_rating type="oars-1.1"/>
 </component>

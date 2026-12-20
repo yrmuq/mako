@@ -3,7 +3,6 @@
 
 mod about;
 mod app;
-mod appearance;
 mod combat;
 mod config;
 mod desktop;
@@ -28,6 +27,7 @@ mod sim;
 mod sky;
 mod sled;
 mod snowman;
+mod theme;
 mod updates;
 mod visitor_art;
 mod visitors;
@@ -40,7 +40,7 @@ use std::fmt;
 
 pub use app::startup_room;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Fault {
     pub code: &'static str,
     message: String,
@@ -64,7 +64,7 @@ impl fmt::Display for Fault {
 pub fn run() -> Result<(), Fault> {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("mako — a desktop pet for KDE Plasma\n\nDrag with the left button and release to throw. Open settings from the tray.\n\n  --settings  Open settings at startup\n  --help      Show this help");
+        println!("mako — a desktop pet for KDE Plasma\n\nDrag with the left button and release to throw. Open settings from the tray.\n\n  --window    Open the tray panel\n  --background  Run in the tray\n  --settings  Open settings at startup\n  --help      Show this help");
         return Ok(());
     }
     desktop::run(session()?, args.iter().any(|arg| arg == "--settings"))

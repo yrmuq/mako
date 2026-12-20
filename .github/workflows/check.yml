@@ -1,40 +1,25 @@
 name: Check
+
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main, dev]
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
+  group: check-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
+  trivy:
+    uses: ./.github/workflows/trivy.yml
+  desktop:
+    uses: yrmuq/.github/.github/workflows/desktop-check.yml@main
   check:
-    if: >-
-      !(github.event.pull_request.base.ref == 'main' &&
-        ((github.event.pull_request.user.login == 'dependabot[bot]' && startsWith(github.head_ref, 'dependabot/')) ||
-         (github.event.pull_request.user.login == 'github-actions[bot]' && startsWith(github.head_ref, 'automation/mako-'))))
+    if: always() && !cancelled()
+    needs: [trivy, desktop]
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned Rust toolchain
-        id: rust
-        run: |
-          toolchain="$(cat packaging/ci/rust-version)"
-          rustup toolchain install "$toolchain" --profile minimal --component rustfmt,clippy
-          echo "version=$toolchain" >> "$GITHUB_OUTPUT"
-          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: mako-check-ubuntu26.04-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus-x11 libfontconfig1-dev
-      - run: sh packaging/check.sh
+      - run: test "${{ needs.trivy.result }}" = success && test "${{ needs.desktop.result }}" = success

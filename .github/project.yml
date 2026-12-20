@@ -1,0 +1,26 @@
+profile: desktop
+name: Mako
+id: io.github.yrmuq.mako
+ecosystem: cargo
+architectures: [x86_64]
+formats: [appimage, flatpak]
+versions: [VERSION, Cargo.toml, Cargo.lock]
+inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.mako.json]
+commands:
+  check: sh packaging/check.sh
+  appimage: sh packaging/appimage/build.sh && sh packaging/appimage/check.sh
+  flatpak: sh packaging/flatpak/build.sh "$ARCH" "$CHANNEL"
+  test: sh packaging/tests/native-flatpak.sh "$CHANNEL"
+  upgrade: sh packaging/flatpak/check.sh
+desktop:
+  title: mako-chibis
+  manifest: packaging/flatpak/io.github.yrmuq.mako.json
+  remote: mako
+  key: mako.gpg
+  key_sha256: ec8bfe7d835278a87e6982c5accfb0c0502035f907ceeb495d314e74a6e704d6
+  url: https://yrmuq.github.io/mako/
+  config: mako/config.toml
+  key_transition:
+    from: v0.9.0
+    to: v1.0.0
+    ref_sha256: 851223cbcaa257d9ada3ea06dba8f2d9266693063664a5ea25161d74b1695c37
