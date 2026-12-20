@@ -10,8 +10,6 @@
 > [!NOTE]
 > Mako is in active development. Older preferences may behave differently. Use **Reset** in General or Dev to restore defaults for that tab.
 
-> [!WARNING]
-> The tray panel and settings incorporate code from [Shinpi](https://github.com/yrmuq/shinpi) and [Yoin](https://github.com/yrmuq/yoin). See [NOTICE](NOTICE) for attribution.
 
 ---
 
@@ -142,11 +140,9 @@ Download [Mako.flatpakref](https://github.com/yrmuq/mako/releases/latest/downloa
 | `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
 | `iced_exwlshell` | [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop) | `MIT` | Wayland tray panel. |
 | `softbuffer` | [rust-windowing/softbuffer](https://github.com/rust-windowing/softbuffer) | `MIT OR Apache-2.0` | Wayland buffers with transparency. |
-| Yoin | [yrmuq/yoin](https://github.com/yrmuq/yoin) | `GPL-3.0-or-later` | Window placement, controls and packaging. |
-| Breeze | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Tray panel controls. |
-| shinpi | [yrmuq/shinpi](https://github.com/yrmuq/shinpi) | `GPL-3.0-only` | Tray and preferences layout. |
 | `ksni` | [iovxw/ksni](https://github.com/iovxw/ksni) | `Unlicense` | StatusNotifier tray icon. |
 | `smithay-client-toolkit` | [Smithay/client-toolkit](https://github.com/Smithay/client-toolkit) | `MIT` | Wayland layer-shell host. |
 | `x11rb` | [psychon/x11rb](https://github.com/psychon/x11rb) | `MIT OR Apache-2.0` | X11 host. |
 | `tiny-skia` | [linebender/tiny-skia](https://github.com/linebender/tiny-skia) | `BSD-3-Clause` | CPU drawing. |
+| Breeze | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Tray panel controls. |
 | Weather data | [Open-Meteo](https://open-meteo.com/) | CC BY 4.0 | City suggestions and current precipitation. |
