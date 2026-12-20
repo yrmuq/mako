@@ -80,6 +80,10 @@ find_item() {
     return 1
 }
 wait_for 'Mako tray registration' find_item
+if grep -Fq 'MAKO-UI-0003' "$probe/app.log"; then
+    echo "KWin did not deliver the initial output geometry to Mako" >&2
+    exit 1
+fi
 wait_for 'Mako process' pgrep -x mako
 sudo timeout 18s strace -f -e trace=openat -s 256 -o "$probe/icons.log" -p "$(pgrep -n -x mako)" &
 trace_pid=$!
@@ -131,6 +135,7 @@ flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --
 animated_pid=$!
 wait_for 'animated tray panel' rendered animated.log
 wait_for 'full tray height' grep -Eq 'wl_region.*\.add\(0, 0, 304, 144\)' "$probe/animated.log"
+if grep -F 'MAKO-UI-0003' "$probe/animated.log"; then exit 1; fi
 grep -Eq 'wl_region.*\.add\(0, 143, 304, 1\)' "$probe/animated.log"
 grep -Eq 'zwlr_layer_surface_v1.*\.set_size\(304, 144\)' "$probe/animated.log"
 if [ "$(grep -Ec 'zwlr_layer_surface_v1.*\.set_size\(304, 144\)' "$probe/animated.log")" -ne 1 ]; then

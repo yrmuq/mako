@@ -45,4 +45,5 @@
 ## Compatibility Workarounds
 
 - Use the Settings portal for live color changes. Flatpak may keep an old file after Plasma replaces kdeglobals.
+- KWin reads the workspace script outside Flatpak. Use the app cache until the first output report because the runtime directory can have a different host path.
 - Keep the iced text clipping, Wayland resize and alpha patches until upstream reliably handles partial menu redraws and transparent panels.

@@ -27,12 +27,11 @@ struct Placer {
 
 #[zbus::interface(name = "io.github.yrmuq.mako.Placer")]
 impl Placer {
-    fn ready(&self) {
-        let _ = self.ready.try_send(());
-    }
-
     fn fullscreen(&self, outputs: &str) {
-        if let Ok(outputs) = serde_json::from_str(outputs) {
+        if let Ok(outputs) = serde_json::from_str::<Vec<FullscreenOutput>>(outputs) {
+            if !outputs.is_empty() {
+                let _ = self.ready.try_send(());
+            }
             let _ = self.fullscreen.send(outputs);
         }
     }
@@ -52,7 +51,6 @@ fn ready_connection(
 pub struct Kwin {
     bus: Bus,
     plugin: String,
-    _script: tempfile::NamedTempFile,
 }
 
 impl Kwin {
@@ -64,12 +62,12 @@ impl Kwin {
         let destination = bus.unique_name().ok_or("missing D-Bus unique name")?;
         let destination = serde_json::to_string(destination.as_str())?;
         let mut builder = tempfile::Builder::new();
-        builder.prefix("mako-tray-").suffix(".js");
+        builder.prefix("mako-workspace-").suffix(".js");
         let mut script = if std::env::var_os("FLATPAK_ID").is_some() {
-            let runtime =
-                std::env::var_os("XDG_RUNTIME_DIR").ok_or("missing XDG runtime directory")?;
-            builder
-                .tempfile_in(std::path::PathBuf::from(runtime).join("app/io.github.yrmuq.mako"))?
+            // Flatpak maps the app cache at the same path on both sides of the sandbox.
+            let cache =
+                std::env::var_os("XDG_CACHE_HOME").ok_or("missing Flatpak cache directory")?;
+            builder.tempfile_in(cache)?
         } else {
             builder.tempfile()?
         };
@@ -98,12 +96,16 @@ impl Kwin {
         let installed = Self {
             bus: bus.clone(),
             plugin,
-            _script: script,
         };
         let path = format!("/Scripting/Script{id}");
         zbus::block_on(async {
             let object = Proxy::new(&bus, SERVICE, path.as_str(), "org.kde.kwin.Script").await?;
-            if object.call::<_, _, ()>("run", &()).await.is_err() {
+            if let Err(error) = object.call::<_, _, ()>("run", &()).await {
+                if !matches!(&error, zbus::Error::MethodError(name, ..)
+                    if name.as_str() == "org.freedesktop.DBus.Error.UnknownObject")
+                {
+                    return Err(error);
+                }
                 Proxy::new(&bus, SERVICE, format!("/{id}"), "org.kde.kwin.Script")
                     .await?
                     .call::<_, _, ()>("run", &())
@@ -156,7 +158,6 @@ mod tests {
                 )
                 .await
                 .unwrap();
-                proxy.call::<_, _, ()>("Ready", &()).await.unwrap();
                 proxy
                     .call::<_, _, ()>("Fullscreen", &("[{\"name\":\"DP-1\",\"x\":1920,\"y\":0,\"fullscreen\":true,\"bottom\":46}]",))
                     .await

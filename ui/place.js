@@ -58,4 +58,3 @@ if (workspace.screensChanged) { workspace.screensChanged.connect(reportFullscree
 if (workspace.clientAreaChanged) { workspace.clientAreaChanged.connect(reportFullscreen); }
 workspace.windowList().forEach(watchWindow);
 reportFullscreen();
-callDBus(makoReadyBus, "/mako/Placer", "io.github.yrmuq.mako.Placer", "Ready");
