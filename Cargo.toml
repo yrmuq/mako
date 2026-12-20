@@ -11,7 +11,6 @@ fastrand = "2"
 # The tray, placement callback and file dialog share zbus's async-io backend.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
-slint = { version = "1.18", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-femtovg", "unstable-winit-030", "accessibility"] }
 rustix = { version = "1", features = ["event"] }
 libc = "0.2"
 zbus = "6"
@@ -27,10 +26,25 @@ ureq = { version = "3", default-features = false, features = ["rustls", "platfor
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[build-dependencies]
-slint-build = { version = "1.18", default-features = false, features = ["compat-1-18"] }
+futures-util = "0.3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia","x11","wayland","tokio","image-without-codecs","svg","advanced"] }
+iced_exwlshell = "0.21.4"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif"] }
 
 [profile.release]
 lto = true
 codegen-units = 1
+opt-level = 3
 strip = true
+
+
+[patch.crates-io]
+# Clip partially visible menu rows to the dropdown.
+iced_tiny_skia = { path = "third_party/iced_tiny_skia" }
+# Preserve tiny-skia's premultiplied alpha on Wayland, including after a resize.
+softbuffer = { path = "third_party/softbuffer" }
+# Handle synchronous Wayland resize results in the iced window state.
+iced_winit = { path = "third_party/iced_winit" }

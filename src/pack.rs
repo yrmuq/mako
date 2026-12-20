@@ -11,7 +11,7 @@ use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use tiny_skia::{IntRect, Pixmap, Point, PremultipliedColorU8, Transform};
+use tiny_skia::{ColorU8, IntRect, Pixmap, Point, Transform};
 use zip::ZipArchive;
 
 use crate::Fault;
@@ -27,6 +27,10 @@ pub fn is_builtin(id: &str) -> bool {
     matches!(id, BUILTIN_ID | LION_ID | TURTLE_ID | BOB_ID)
 }
 const MAX_FILE: u64 = 4_000_000;
+const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PACK_BYTES: usize = 128 * 1024 * 1024;
+const MAX_BONES: usize = 512;
+const MAX_DEPTH: usize = 64;
 const MAX_TOTAL: u64 = 24_000_000;
 const KNEES: [(&str, &str, &str, &str); 2] = [
     ("left-leg", "left-foot", "left-thigh", "left-shin"),
@@ -746,10 +750,11 @@ fn from_reader<R: Read + Seek>(id: &str, reader: R) -> Result<Pack, Fault> {
         .anima
         .unwrap_or_else(|| include_str!("../resources/bear-girl/anima").to_string());
     let mut images = HashMap::new();
+    let mut budget = MAX_PACK_BYTES;
     for (name, bytes) in raw.images {
         images.insert(
             name.clone(),
-            crop(decode(&bytes).map_err(|error| {
+            crop(decode_with_budget(&bytes, &mut budget).map_err(|error| {
                 Fault::new(
                     error.code,
                     format!("Could not decode {name}: {}", error.message),
@@ -855,6 +860,21 @@ fn assemble(
     for (index, bone) in parsed.bones.iter().enumerate() {
         names.insert(bone.name.clone(), index);
     }
+    let visible = |key: &str| images.get(key).is_some_and(|sprite| !sprite.is_blank());
+    if !parsed.bones.iter().any(|bone| visible(&bone.image))
+        && !anims.iter().flat_map(|anim| &anim.image).any(|track| {
+            names.contains_key(&track.bone)
+                && track
+                    .samples
+                    .iter()
+                    .any(|sample| visible(sample.value.strip_suffix('?').unwrap_or(&sample.value)))
+        })
+    {
+        return Err(Fault::new(
+            "MAKO-PACK-0012",
+            "No visible artwork matches the skeleton",
+        ));
+    }
     Ok(Pack {
         id: id.to_string(),
         name,
@@ -941,6 +961,9 @@ fn parse_body(text: &str) -> Result<ParsedBody, Fault> {
                 ));
             }
             Some("bone") if token.len() == 9 => {
+                if drafts.len() >= MAX_BONES {
+                    return Err(body_error(number, "too many bones"));
+                }
                 drafts.push(Draft {
                     name: token[1].to_string(),
                     image: token[2].to_string(),
@@ -1026,12 +1049,20 @@ fn link_bones(drafts: Vec<Draft>) -> Result<Vec<Bone>, Fault> {
     }
     for start in 0..bones.len() {
         let mut seen = vec![false; bones.len()];
+        let mut depth = 0;
         let mut cursor = Some(start);
         while let Some(current) = cursor {
             if seen[current] {
                 return Err(Fault::new(
                     "MAKO-PACK-0004",
                     "The chibi skeleton could not be read: the bones loop",
+                ));
+            }
+            depth += 1;
+            if depth > MAX_DEPTH {
+                return Err(Fault::new(
+                    "MAKO-PACK-0004",
+                    "The skeleton is too deeply nested",
                 ));
             }
             seen[current] = true;
@@ -1044,6 +1075,7 @@ fn link_bones(drafts: Vec<Draft>) -> Result<Vec<Bone>, Fault> {
 fn parse_anima(text: &str) -> Result<Vec<Anim>, Fault> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut anims = Vec::new();
+    let mut names = std::collections::HashSet::new();
     let mut current: Option<Anim> = None;
     for (number, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -1056,9 +1088,16 @@ fn parse_anima(text: &str) -> Result<Vec<Anim>, Fault> {
                 if let Some(anim) = current.take() {
                     anims.push(anim);
                 }
+                let length = number_at(&token, 2, number, "MAKO-PACK-0005")?;
+                if length <= 0.0 || !names.insert(token[1]) {
+                    return Err(anima_error(
+                        number,
+                        "invalid duration or duplicate animation",
+                    ));
+                }
                 current = Some(Anim {
                     name: token[1].to_string(),
-                    length: number_at(&token, 2, number, "MAKO-PACK-0005")?,
+                    length,
                     rot: Vec::new(),
                     image: Vec::new(),
                     bob: Vec::new(),
@@ -1091,6 +1130,9 @@ fn parse_anima(text: &str) -> Result<Vec<Anim>, Fault> {
             }
             Some("bob") if token.len() >= 3 && !token.len().is_multiple_of(2) => {
                 let anim = current.as_mut().ok_or_else(|| anima_error(number, "bob"))?;
+                if !anim.bob.is_empty() {
+                    return Err(anima_error(number, "duplicate bob track"));
+                }
                 anim.bob = pairs_f32_bob(&token, number)?;
             }
             _ => return Err(anima_error(number, line)),
@@ -1104,6 +1146,21 @@ fn parse_anima(text: &str) -> Result<Vec<Anim>, Fault> {
             "MAKO-PACK-0005",
             "The chibi animations could not be read: the file is empty",
         ));
+    }
+    fn valid<T>(samples: &[Sample<T>], length: f32) -> bool {
+        samples.iter().all(|s| (0.0..=length).contains(&s.t))
+            && samples.windows(2).all(|pair| pair[0].t < pair[1].t)
+    }
+    for anim in &anims {
+        if !valid(&anim.bob, anim.length)
+            || anim.rot.iter().any(|t| !valid(&t.samples, anim.length))
+            || anim.image.iter().any(|t| !valid(&t.samples, anim.length))
+        {
+            return Err(Fault::new(
+                "MAKO-PACK-0005",
+                format!("Invalid timestamps in {}", anim.name),
+            ));
+        }
     }
     Ok(anims)
 }
@@ -1169,6 +1226,11 @@ fn anima_error(line: usize, text: &str) -> Fault {
 }
 
 fn decode(bytes: &[u8]) -> Result<Pixmap, Fault> {
+    let mut budget = MAX_IMAGE_BYTES;
+    decode_with_budget(bytes, &mut budget)
+}
+
+fn decode_with_budget(bytes: &[u8], budget: &mut usize) -> Result<Pixmap, Fault> {
     let decoder = png::Decoder::new(Cursor::new(bytes));
     let mut reader = decoder
         .read_info()
@@ -1176,22 +1238,29 @@ fn decode(bytes: &[u8]) -> Result<Pixmap, Fault> {
     let size = reader
         .output_buffer_size()
         .ok_or_else(|| Fault::new("MAKO-PACK-0009", "A chibi picture is too large to decode"))?;
-    let mut buf = vec![0; size];
-    let info = reader
-        .next_frame(&mut buf)
-        .map_err(|_| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
+    let info = reader.info();
     if info.bit_depth != png::BitDepth::Eight || info.color_type != png::ColorType::Rgba {
         return Err(Fault::new(
             "MAKO-PACK-0010",
             "The chibi PNG must use 8-bit RGBA pixels",
         ));
     }
+    if size > MAX_IMAGE_BYTES || size > *budget || info.width > 8192 || info.height > 8192 {
+        return Err(Fault::new(
+            "MAKO-PACK-0009",
+            "Decoded PNG exceeds the image or pack limit",
+        ));
+    }
+    *budget -= size;
+    let mut buf = vec![0; size];
+    let info = reader
+        .next_frame(&mut buf)
+        .map_err(|_| Fault::new("MAKO-PACK-0003", "A chibi picture is not a PNG"))?;
     let mut pixmap = Pixmap::new(info.width, info.height).ok_or_else(image_allocation_error)?;
     let data = &buf[..info.buffer_size()];
     let (src_chunks, _) = data.as_chunks::<4>();
     for (src, dst) in src_chunks.iter().zip(pixmap.pixels_mut()) {
-        *dst = PremultipliedColorU8::from_rgba(src[0], src[1], src[2], src[3])
-            .unwrap_or(PremultipliedColorU8::from_rgba(0, 0, 0, 0).unwrap());
+        *dst = ColorU8::from_rgba(src[0], src[1], src[2], src[3]).premultiply();
     }
     Ok(pixmap)
 }
@@ -1308,7 +1377,7 @@ pub fn import(path: &Path) -> Result<Pack, Fault> {
             format!("{base}-{number}")
         };
         let destination = folder.join(format!("{id}.zip"));
-        match fs::hard_link(temporary.path(), destination) {
+        match install_file(temporary.path(), &destination, &bytes) {
             Ok(()) => {
                 pack.id = id;
                 return Ok(pack);
@@ -1318,6 +1387,26 @@ pub fn import(path: &Path) -> Result<Pack, Fault> {
         }
     }
     unreachable!()
+}
+
+fn install_file(source: &Path, destination: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    match fs::hard_link(source, destination) {
+        Err(err)
+            if matches!(
+                err.kind(),
+                ErrorKind::Unsupported | ErrorKind::PermissionDenied
+            ) || err.raw_os_error() == Some(libc::EMLINK) =>
+        {
+            let mut file = File::create_new(destination)?;
+            let result = file.write_all(bytes).and_then(|_| file.sync_all());
+            if result.is_err() {
+                let _ = fs::remove_file(destination);
+            }
+            result
+        }
+        result => result,
+    }
 }
 
 pub fn uninstall(id: &str) -> Result<(), Fault> {
@@ -1368,7 +1457,7 @@ mod tests {
             let mut writer = encoder.write_header().unwrap();
             writer
                 .write_image_data(&[
-                    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+                    255, 0, 0, 128, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
                 ])
                 .unwrap();
         }
@@ -1390,8 +1479,51 @@ mod tests {
     }
 
     #[test]
+    fn png_alpha_and_budget() {
+        let bytes = png();
+        let mut budget = 20;
+        let pixmap = decode_with_budget(&bytes, &mut budget).unwrap();
+        assert_eq!(&pixmap.data()[..4], &[128, 0, 0, 128]);
+        assert_eq!(budget, 4);
+        assert!(decode_with_budget(&bytes, &mut budget).is_err());
+    }
+
+    #[test]
+    fn rejects_invisible_packs_and_malformed_animation() {
+        for files in [
+            vec![("heart", b"name = kit".as_slice())],
+            vec![
+                ("heart", b"name = kit".as_slice()),
+                ("creature/mark.png", &png()),
+            ],
+        ] {
+            assert!(matches!(
+                Pack::from_bytes("kit", &zip(&files)),
+                Err(Fault {
+                    code: "MAKO-PACK-0012",
+                    ..
+                })
+            ));
+        }
+        for anima in [
+            "anim walk 0",
+            "anim idle -1",
+            "anim a 1\nanim a 2",
+            "anim b 1\nrot head 1 4 0 2",
+            "anim b 1\nimage eyes 2 open",
+        ] {
+            assert!(parse_anima(anima).is_err());
+        }
+        let mut body = "canvas 100 100\nbone b0 head - 1 1 1 1 1\n".to_string();
+        for n in 1..=MAX_DEPTH {
+            body.push_str(&format!("bone b{n} head b{} 1 1 1 1 1\n", n - 1));
+        }
+        assert!(parse_body(&body).is_err());
+    }
+
+    #[test]
     fn missing_skeleton_uses_bear_girl_and_keeps_the_name() {
-        let bytes = zip(&[("heart", b"name = kit\n"), ("creature/mark.png", &png())]);
+        let bytes = zip(&[("heart", b"name = kit\n"), ("creature/head.png", &png())]);
         let pack = Pack::from_bytes("kit", &bytes).unwrap();
         assert_eq!(pack.name, "kit");
         assert_eq!(pack.bones.len(), Pack::builtin().bones.len());
@@ -1405,7 +1537,11 @@ mod tests {
     #[test]
     fn missing_animations_use_bear_girl() {
         let body = b"canvas 10 10\nfeet 5 9\nbone torso torso - 5 5 5 5 1\n";
-        let bytes = zip(&[("heart", b"name = kit\n"), ("body", body)]);
+        let bytes = zip(&[
+            ("heart", b"name = kit\n"),
+            ("body", body),
+            ("creature/torso.png", &png()),
+        ]);
         let pack = Pack::from_bytes("kit", &bytes).unwrap();
         assert_eq!(pack.bones.len(), 1);
         assert!(pack.anims.iter().any(|anim| anim.name == "walk"));

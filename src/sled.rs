@@ -136,6 +136,7 @@ struct Glide {
 pub struct SledScene {
     journey: Journey,
     rope_grip: Option<RopeGrip>,
+    helper_hand: Option<Point>,
     glide: Option<Glide>,
     manual_rider: Option<u64>,
     nearby: HashSet<u64>,
@@ -162,6 +163,13 @@ impl SledScene {
         *self = Self::default();
     }
 
+    pub fn moving(&self) -> bool {
+        self.glide.is_some()
+            || self.rope_grip.is_some()
+            || self.broken.is_some()
+            || !matches!(self.journey, Journey::Parked)
+    }
+
     pub fn rope_cursor(&self) -> Option<Point> {
         self.rope_grip.as_ref().map(|grip| grip.grab.cursor())
     }
@@ -172,6 +180,7 @@ impl SledScene {
         let from = Point::from_xy(x + side * 44.0, self.floor - 16.0);
         let to = self
             .rope_cursor()
+            .or(self.helper_hand)
             .unwrap_or_else(|| Point::from_xy(x + side * 83.0, self.floor - 4.0));
         Some((from, to))
     }
@@ -529,8 +538,9 @@ impl SledScene {
         if self.at.is_some() || self.broken.is_some() {
             self.art.update(frame.scale);
         }
+        self.helper_hand = hand;
         if let Some((from, tip)) = self.rope_points() {
-            self.art.rope(from, hand.unwrap_or(tip));
+            self.art.rope(from, tip);
         }
     }
 

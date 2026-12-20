@@ -8,14 +8,14 @@
 ---
 
 > [!NOTE]
-> **Active Development:** `mako` changes frequently and may contain bugs. To restore default preferences, close mako and delete `$XDG_CONFIG_HOME/mako/config.toml` (defaults to `~/.config/mako/config.toml`).
+> Mako is in active development. Older preferences may behave differently. Use **Reset** in General or Dev to restore defaults for that tab.
 
 > [!WARNING]
-> The settings and tray panel incorporate code from [yrmuq/shinpi](https://github.com/yrmuq/shinpi) under `GPL-3.0-only`. See [NOTICE](NOTICE) for attribution.
+> The tray panel and settings incorporate code from [Shinpi](https://github.com/yrmuq/shinpi) and [Yoin](https://github.com/yrmuq/yoin). See [NOTICE](NOTICE) for attribution.
 
 ---
 
-`mako` is a desktop pet for KDE Plasma with animated characters that interact with the desktop and each other. It uses Rust and Slint for its tray controls and preferences, and runs natively on Wayland and X11. Each frame is drawn from separate parts on a skeleton.
+`mako` is a desktop pet for KDE Plasma with animated characters that interact with the desktop and each other. Its Rust simulation runs independently of the iced tray panel and settings so closing the controls keeps the scene alive. Each frame is drawn from separate parts on a skeleton.
 
 <p align="center">
   <img src="assets/screenshot.webp" alt="screenshot" width="59%">
@@ -27,7 +27,8 @@
 
 - Bear girl, Lion girl and Turtle boy, with separately animated body parts and point-based mouse grabs.
 - Multiple live chibis, ZIP character packs and a quick list in the KDE tray.
-- English and Russian settings with native Wayland and X11 support.
+- Native Wayland and X11 support with English and Russian controls that follow the Plasma theme.
+- Local scene storage, seasonal events and optional weather from Open-Meteo.
 
 <p align="center">
   <img src="assets/readme-poster.webp" alt="Lion girl, Bear girl and Turtle boy on a desktop ledge" width="620">
@@ -38,15 +39,18 @@
 <details>
 <summary><h2>Controls & Shortcuts</h2></summary>
 
+Starting mako again opens the running instance’s settings. If a scene is damaged, mako keeps a copy named `scene-damaged-*.json` next to `scene.json` before starting a fresh scene. A scene written in an unknown format stays untouched.
+
 | Input | Action |
 | --- | --- |
 | Left button | Grab a chibi by its visible silhouette. Flick to throw and tumble or throw down for a series of diminishing bounces. |
-| Tray icon | Open the quick panel. Use `+` or `−` to add or remove one copy of a chibi. |
+| Tray icon | Hover to see the active chibi count. Click to open the quick panel. Use `+` or `−` to add or remove one copy of a chibi. |
 | Gear and pin | Open Settings or keep the quick panel open when it loses focus. |
-| General | Choose the language, theme, interaction mode and precipitation. The Size slider shows the chibi's base height in logical pixels, including its Dev height proportion. The default height is 99 px at 100% Width and Height. |
-| Chibis | Use `+` and `−` on a tile to add or remove a chibi in the tray list. Drag a marked tile to reorder it. A red `×` opens the confirmation for uninstalling a custom chibi and removing its active copies. |
-| About | View the project details and check for updates. Click the logo five times to reveal Dev. |
-| Dev | Adjust chibi proportions and snowfall from 25% to 200%. Set a custom day, month and year to try a separate scene for the current session. Turn off the custom date to return to the ordinary scene. Trigger Santa, the UFO, the ceiling hand, a falling star or a rift. The hand moves a chibi to another spot on the same monitor. |
+| General → Appearance | Select a language, theme, list or square tiles, 3–6 columns, panel scale (75–150% in 5% steps), animation and position. Older scale values round to the nearest available step. Automatic placement follows the tray click. Start with KDE and tray animations are on by default. |
+| General → Scene and Weather | Choose interaction mode and precipitation. The Size slider shows the chibi's base height in logical pixels, including its Dev height proportion. The default height is 99 px at 100% Width and Height. |
+| Chibis | Choose **Add** to select one or more characters, then close the picker. Drag rows to reorder them. The red × returns a character to **Add** and keeps its active copies. To uninstall an imported character, use the trash icon in **Add** and confirm removal of the installed ZIP and all copies. |
+| About | View the project details and check for updates. Click the logo five times to reveal or hide Dev. This choice survives a restart. |
+| Dev | Settings open at 600 × 650 with resizing locked and a logo size of 100 by default. Change these values here, inspect **Icon sources** or enable automatic update checks. Adjust chibi proportions and snowfall from 25% to 200%. Set a custom day, month and year to try a separate scene for the current session. Triggering Santa, the UFO, the ceiling hand, a falling star or a rift starts a temporary scene automatically. Turn off the custom date or hide Dev to restore the ordinary scene. The hand moves a chibi to another spot on the same monitor. |
 
 | Interaction mode | Pointer input |
 | --- | --- |
@@ -54,7 +58,7 @@
 | Background | Clicks pass through the chibis and their props. |
 | Auto | Clicks pass through on monitors with a fullscreen window. |
 
-In General, **Precipitation → On** follows the winter calendar. **Off** hides falling particles. In **Auto**, choose a city from the suggestions. Mako uses that city's coordinates to check rain and snow through [Open-Meteo](https://open-meteo.com/) when the city is selected, at startup, and once an hour while running. A green check appears after the API returns weather data. The city selection stays in the local config. Seasonal objects still follow the calendar.
+In General, **Precipitation → On** follows the winter calendar. **Off** hides falling particles. In **Auto**, choose a city from the suggestions. Mako uses that city's coordinates to check rain and snow through [Open-Meteo](https://open-meteo.com/) when the city is selected, at startup, and once an hour while running. A green check appears after the API returns weather data. Clear the city field to forget the saved location and stop weather updates. Seasonal objects still follow the calendar.
 
 Bear girl randomly walks, sits or pauses on the upper edge of the bottom panel. Each walk lasts three to five animation cycles. She looks shocked while grabbed or flying, and a thrown chibi can send others tumbling on impact. Chibis bounce slightly when they hit the floor after a fall or a snowball hit. After landing on their front or back, a knocked-down chibi lies for 1.5–3 seconds and then gets back up in 1–2 seconds. A chibi becomes vulnerable again after getting back up. She pushes herself into a seated position from her back or onto her knees from her front before standing. Her hands and legs use the same parts while she types. Bear girl also stands and unfolds a phone with the screen facing her. Lion girl runs on all fours and can grab a nearby chibi, shake it for 1.5 seconds and toss it. Turtle boy flips upside down, hops on his head and rolls back onto his feet. A lying chibi has crossed-out eyes.
 
@@ -68,7 +72,7 @@ During either snowy season, a chibi reaching a screen edge has a 5% chance to fe
 
 Chibis can plant one potted fir from November 20 through January 1. The seed starts to sprout on December 1. With a month/day system date it matures on December 10, gets its star on December 18 and has gifts on December 25. With a day/month date those milestones fall on December 15, 24 and 31. Drag the potted fir to move it and its gifts. During calendar growth, the chibis have a 5% chance to water it when choosing an activity. Later plantings mature with watering, which occurs half as often as snowman work and requires twice as much active time. On the gift day, one watering and one decorating visit finish a late planting and unlock gifts immediately. Gifts contain confetti and sometimes an oversized candy. Opened gifts reappear on the gift day. Chibis remove the decorations on January 14 and carry the fir offscreen on March 1.
 
-Santa flies through in either snowy period. Three quick clicks on him drop his red bag. Drag the bag to move it and double-click it to make a present. Presents from the bag can contain confetti, a giant candy, a cartoon bomb that knocks nearby chibis away, or coal that a chibi throws. Gifts under the fir contain confetti or candy. The UFO visits year-round. Three quick clicks on it reveal Bob, who drops onto the desktop and stays available in Chibis. Add him to the quick panel with the plus button. Bob types on his wrist computer, can cloak or summon a ride, and uses a green ray pistol when caught in a scuffle or hit by a snowball. Ordinary chibis scuffle in a small cloud of dust.
+Santa flies through in either snowy period. Three quick clicks on him drop his red bag. Drag the bag to move it and double-click it to make a present. Presents from the bag can contain confetti, a giant candy, a cartoon bomb that knocks nearby chibis away, or coal that a chibi throws. Gifts under the fir contain confetti or candy. The UFO visits year-round. Three quick clicks on it reveal Bob, who drops onto the desktop and stays available in Chibis. Select him in **Chibis → Add**. Bob types on his wrist computer, can cloak or summon a ride, and uses a green ray pistol when caught in a scuffle or hit by a snowball. Ordinary chibis scuffle in a small cloud of dust.
 
 A falling star reaches the panel about every 111 hours of runtime on average. Drag it to move it, or double-click for a five-second rainbow on that monitor. The rift opens about every 236 hours and pulls an active chibi through it. Santa, the UFO and the rift can each remove one active clone.
 
@@ -76,11 +80,13 @@ From September 1 to November 19, the On precipitation mode brings rain for 3–7
 
 The active chibis, winter objects and fir are saved to `$XDG_STATE_HOME/mako/scene.json` (default `~/.local/state/mako/scene.json`). Chibis start on the floor. Snow piles, walls and snowmen keep their places and progress until the snow season ends. The sled keeps its position and completed ride count.
 
-The system language follows `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`. The system theme follows the KDE color scheme. The config stores the quick-list order, language, theme, overall scale and proportions.
+Mako discovers installed translations in `languages/*.ini`. To add a language, copy `English.ini`, set the header (for example `; code = de` and `; name = Deutsch`) and translate the last field of each line. Keep the IDs, English originals and placeholders unchanged. Missing or invalid entries fall back to English.
+
+The system language follows `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`. The system theme follows the KDE color scheme. Preferences stay in `$XDG_CONFIG_HOME/mako/config.toml` (default `~/.config/mako/config.toml`). Reset preserves installed characters, quick-list order and the saved scene.
 
 ### Character archives
 
-Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$XDG_DATA_HOME/mako/chibis/`, or `~/.local/share/mako/chibis/` by default. A pack requires a name in `heart`. Missing `body` or `anima` files use bear girl's skeleton or animations. A pack can add optional `creature/eyes-shock.png` and `creature/mouth-shock.png` sprites for bones named `eyes` and `mouth`.
+Use **Chibis → Import** to install a ZIP, then choose the character in **Add**. Installed archives are stored in `$XDG_DATA_HOME/mako/chibis/`, or `~/.local/share/mako/chibis/` by default. A pack requires a name in `heart` and at least one visible image used by a bone or an animation. Each decoded PNG can use up to 64 MiB with at most 8192 pixels on either axis. The decoded images together can use up to 128 MiB. A skeleton can have up to 512 bones and 64 levels. Animations need unique names, positive durations and strictly increasing timestamps within the clip. Missing `body` or `anima` files use bear girl's skeleton or animations. A pack can add optional `creature/eyes-shock.png` and `creature/mouth-shock.png` sprites for bones named `eyes` and `mouth`.
 
 | Path | Role |
 | --- | --- |
@@ -111,17 +117,17 @@ Use **Chibis → Import** to install a ZIP. Installed archives are stored in `$X
 
 ### Release Scheme
 
-`X.Y.0` releases come from feature development. Weekly `X.Y.Z` releases with `Z > 0` contain automated dependency and security patches when program changes are ready. See the [latest stable release](https://github.com/yrmuq/mako/releases/latest) and [all releases](https://github.com/yrmuq/mako/releases). The development `AppImage` is available in the unpublished `dev` draft.
+Breaking changes raise the major version, new features raise the minor version and fixes raise the patch version. Eligible weekly dependency and security releases also raise the patch version. See the [latest stable release](https://github.com/yrmuq/mako/releases/latest) and [all releases](https://github.com/yrmuq/mako/releases). Each release includes `SHA256SUMS`.
 
 ### AppImage
 
-Download the `x86_64` AppImage from the [latest stable release](https://github.com/yrmuq/mako/releases/latest) or [release archive](https://github.com/yrmuq/mako/releases). It requires Linux with glibc 2.43 or newer and KDE Plasma. A native Wayland session needs `zwlr_layer_shell_v1`, which KWin 6.7 provides. Current builds are tested on Ubuntu 26.04 and Fedora 45.
+Download the `x86_64` AppImage from the [latest stable release](https://github.com/yrmuq/mako/releases/latest) or [release archive](https://github.com/yrmuq/mako/releases). It requires Linux with glibc 2.43 or newer and KDE Plasma. Wayland requires `zwlr_layer_shell_v1` to display characters. Without it, the controls open in regular windows and the scene stays offline. The KWin script reports the work area and fullscreen state for each monitor. Current builds are tested on Ubuntu 26.04 and Fedora 45.
 
 Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). Its embedded update metadata points to the release's `.zsync` file for stable updates. Development drafts have no update channel.
 
 ### Flatpak
 
-Install [`Mako.flatpakref`](https://yrmuq.github.io/mako/Mako.flatpakref) from the signed GitHub Pages repository. The installer and the standalone `Mako-x86_64.flatpak` bundle are also available on GitHub Releases. Flathub provides its Freedesktop runtime. Use [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) to manage the installation. Update with your software manager or run `flatpak update io.github.yrmuq.mako` for installations from the signed repository. To install the standalone bundle, run `flatpak install ./Mako-x86_64.flatpak`.
+Download [Mako.flatpakref](https://github.com/yrmuq/mako/releases/latest/download/Mako.flatpakref) from GitHub Releases and open it in your software manager. Flathub supplies the Freedesktop runtime. Your software manager handles updates. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed applications. The standalone `Mako-x86_64.flatpak` bundle is also available for manual installation.
 
 ---
 
@@ -131,7 +137,12 @@ Install [`Mako.flatpakref`](https://yrmuq.github.io/mako/Mako.flatpakref) from t
 
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |
-| Slint | [slint-ui/slint](https://github.com/slint-ui/slint) | `GPL-3.0-only` | Tray panel and preferences. |
+| `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
+| `iced_tiny_skia` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Text clipping in scrollable menus. |
+| `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
+| `iced_exwlshell` | [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop) | `MIT` | Wayland tray panel. |
+| `softbuffer` | [rust-windowing/softbuffer](https://github.com/rust-windowing/softbuffer) | `MIT OR Apache-2.0` | Wayland buffers with transparency. |
+| Yoin | [yrmuq/yoin](https://github.com/yrmuq/yoin) | `GPL-3.0-or-later` | Window placement, controls and packaging. |
 | Breeze | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Tray panel controls. |
 | shinpi | [yrmuq/shinpi](https://github.com/yrmuq/shinpi) | `GPL-3.0-only` | Tray and preferences layout. |
 | `ksni` | [iovxw/ksni](https://github.com/iovxw/ksni) | `Unlicense` | StatusNotifier tray icon. |

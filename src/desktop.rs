@@ -1,40 +1,44 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ksni::blocking::TrayMethods;
-use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
-use slint::{
-    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
-};
-
 use crate::about::LogoTaps;
-use crate::appearance::Appearance;
-use crate::config::{InputMode, LanguagePref, PrecipitationMode, Settings, ThemePref};
+use crate::config::{InputMode, PrecipitationMode, Settings, ThemePref};
 use crate::game::{Command, Startup, TestEvent};
-use crate::i18n::{Catalog, ID_NAME, ID_QUIT};
+use crate::i18n::{self, Catalog, ID_NAME, ID_QUIT};
 use crate::icons;
 use crate::pack::{self, Pack};
 use crate::season::Date;
 use crate::updates::{self, Status};
 use crate::visitors::{Kind as VisitorKind, LostChibi};
 use crate::weather::{self, Weather};
+use crate::{config, theme};
 use crate::{Fault, Session};
+use ksni::blocking::TrayMethods;
 
-slint::include_modules!();
-
-thread_local! {
-    static CREATING_POPUP: Cell<bool> = const { Cell::new(false) };
-}
-
-const POPUP: &str = "mako-popup";
-const POPUP_DURATION: Duration = Duration::from_millis(180);
+mod layer;
+mod motion;
+mod shell;
+mod ui;
+mod viewport;
+use iced::{
+    window::{self, Event as Win, Id},
+    Size, Subscription, Task,
+};
+use iced_exwlshell::{
+    settings::{ExWlSettings, LayerShellSettings, StartMode},
+    shell::ShellEvent,
+    to_exwlshell_message,
+};
+use motion::{Kind as Transition, Motion};
+use shell::{Backend, Layout, Screen};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 const ICON: &[u8] = include_bytes!("../resources/icon.png");
 static TERMINATING: AtomicBool = AtomicBool::new(false);
 
@@ -62,9 +66,9 @@ fn watch_shutdown() -> Result<(), Fault> {
     Ok(())
 }
 
-enum Action {
-    Toggle(i32, i32),
-    Dismiss,
+#[derive(Clone)]
+pub(crate) enum Action {
+    Toggle(i32, i32, Option<String>),
     Configure(bool),
     Pin,
     Quit,
@@ -73,9 +77,11 @@ enum Action {
     Favorite(String, bool),
     Move(i32, i32),
     Import,
-    Imported(Option<Result<Pack, Fault>>),
+    Imported(Option<Result<Box<Pack>, Fault>>),
     Uninstall(String),
-    Language(i32),
+    Uninstalled(String, Result<(), Fault>),
+    Language(usize),
+    LinkOpened(Option<Fault>),
     Theme(i32),
     InputMode(i32),
     Precipitation(i32),
@@ -95,13 +101,105 @@ enum Action {
     HostFinished(Result<(), Fault>),
 }
 
+impl std::fmt::Debug for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::mem::discriminant(self).fmt(f)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ChibiDialog {
+    Add,
+    Uninstall(String),
+}
+
+#[to_exwlshell_message]
+#[derive(Debug, Clone)]
+pub(crate) enum Message {
+    Act(Action),
+    Input(u32, String),
+    CommitInput,
+    CheckInput,
+    Focus(u32, bool),
+    Change(u32, i32),
+    Tab(usize),
+    ShowDialog(ChibiDialog),
+    CloseDialog,
+    Drag(usize),
+    Hover(usize),
+    Release,
+    Autostart(bool),
+    Automatic(bool),
+    Position(usize),
+    Animate(bool),
+    Tiles(bool),
+    Zoom(u32),
+    Columns(u32),
+    LockSize(bool),
+    Width(u32),
+    Height(u32),
+    LogoSize(u32),
+    Reset,
+    ResetDev,
+    Icons,
+    CheckBlur(Id, Instant),
+    LayerStopped(String),
+    Mapped(Id),
+    Window(Id, Win),
+    Key(Id, iced::keyboard::Key, bool),
+    Render(Option<Arc<Panel>>),
+    Shell(ShellEvent),
+    Frame(Id),
+    Tick,
+    ThemePoll,
+    SystemPalette(Option<theme::UiPalette>),
+}
+impl Message {
+    fn settings_only(&self, settings: Option<Id>, input: Option<u32>, dragging: bool) -> bool {
+        match self {
+            Message::Input(..)
+            | Message::CheckInput
+            | Message::Drag(_)
+            | Message::Hover(_)
+            | Message::ShowDialog(_)
+            | Message::CloseDialog
+            | Message::Icons
+            | Message::Width(_)
+            | Message::Height(_)
+            | Message::LogoSize(_)
+            | Message::LockSize(_)
+            | Message::Automatic(_)
+            | Message::Autostart(_)
+            | Message::Change(135 | 136 | 138, _)
+            | Message::Act(
+                Action::Check | Action::Updated(_) | Action::Link(_) | Action::LinkOpened(_),
+            ) => true,
+            Message::Focus(_, true) => true,
+            Message::Focus(_, false) | Message::CommitInput | Message::Tab(_) => {
+                matches!(input, None | Some(135 | 136 | 138))
+            }
+            Message::Release => !dragging,
+            Message::Window(id, _) | Message::Key(id, ..) => settings == Some(*id),
+            _ => false,
+        }
+    }
+}
+
 struct Tray {
-    tx: Sender<Action>,
+    tx: UnboundedSender<Action>,
     labels: [String; 2],
     icon: Vec<ksni::Icon>,
+    summary: String,
 }
 
 impl ksni::Tray for Tray {
+    fn tool_tip(&self) -> ksni::ToolTip {
+        ksni::ToolTip {
+            title: self.title(),
+            description: self.summary.clone(),
+            ..Default::default()
+        }
+    }
     fn id(&self) -> String {
         "mako".into()
     }
@@ -112,7 +210,9 @@ impl ksni::Tray for Tray {
         self.icon.clone()
     }
     fn activate(&mut self, x: i32, y: i32) {
-        let _ = self.tx.send(Action::Toggle(x, y));
+        let _ = self
+            .tx
+            .send(Action::Toggle(x, y, ksni::current_xdg_activation_token()));
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         self.labels
@@ -138,113 +238,122 @@ impl ksni::Tray for Tray {
 
 struct Entry {
     pack: Pack,
-    face: Image,
+    face: iced::widget::image::Handle,
 }
-
 impl Entry {
     fn new(pack: Pack) -> Self {
         let face = crate::draw::portrait(&pack)
-            .or_else(|| tiny_skia::Pixmap::decode_png(ICON).ok())
-            .map(|pixmap| {
-                Image::from_rgba8_premultiplied(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                    pixmap.data(),
-                    pixmap.width(),
-                    pixmap.height(),
-                ))
+            .map(|p| {
+                let (w, h) = (p.width(), p.height());
+                let data: Vec<_> = p
+                    .pixels()
+                    .iter()
+                    .flat_map(|c| {
+                        let c = c.demultiply();
+                        [c.red(), c.green(), c.blue(), c.alpha()]
+                    })
+                    .collect();
+                iced::widget::image::Handle::from_rgba(w, h, data)
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| iced::widget::image::Handle::from_bytes(ICON));
         Self { pack, face }
     }
 }
-
-struct PopupTransition {
-    started: Instant,
-    from: f32,
-    closing: bool,
+#[derive(Clone)]
+struct ChibiRow {
+    id: String,
+    name: String,
+    face: iced::widget::image::Handle,
+    count: i32,
+    added: bool,
+    builtin: bool,
 }
-
-impl PopupTransition {
-    fn reveal(&self, t: f32) -> f32 {
-        if self.closing {
-            self.from * (1.0 - t.powi(3))
-        } else {
-            1.0 - (1.0 - self.from) * (1.0 - t).powi(3)
-        }
+#[derive(Clone)]
+pub(crate) struct Panel {
+    font: iced::Font,
+    font_size: iced::Pixels,
+    activation: Option<Arc<str>>,
+    panel: Option<Id>,
+    layout: Option<Layout>,
+    config: Settings,
+    scene_unavailable: bool,
+    rows: Vec<ChibiRow>,
+    catalog: Arc<Catalog>,
+    pinned: bool,
+    palette: theme::UiPalette,
+    graphics: HashMap<&'static str, icons::Icon>,
+    motion: Option<Motion>,
+}
+impl Panel {
+    fn surface(&self) -> Option<Layout> {
+        self.layout.map(|l| match self.motion {
+            Some(m) if m.height > 0 => l.cropped(m.height),
+            _ => l,
+        })
+    }
+    fn closing(&self) -> bool {
+        self.motion.is_some_and(|m| m.kind == Transition::Close)
     }
 }
-
-struct TrayIcons {
-    theme: icons::Theme,
-    configure: Option<icons::Icon>,
-    pin: Option<icons::Icon>,
-    add: Option<icons::Icon>,
-    remove: Option<icons::Icon>,
-}
-
-impl TrayIcons {
-    fn load(theme: icons::Theme) -> Self {
-        Self {
-            configure: theme.icon("configure"),
-            pin: theme.icon("window-pin"),
-            add: theme.icon("list-add"),
-            remove: theme.icon("list-remove"),
-            theme,
-        }
-    }
-
-    fn apply(&self, popup: &Popup) {
-        let fallback = |data: &[u8]| Image::load_from_svg_data(data).unwrap_or_default();
-        let image = |icon: &Option<icons::Icon>, default: Image| {
-            icon.as_ref().map_or(default, |icon| icon.image.clone())
-        };
-        let tint = |icon: &Option<icons::Icon>| icon.as_ref().is_none_or(|icon| icon.tint);
-        popup.set_configure_icon(image(
-            &self.configure,
-            fallback(include_bytes!("../ui/icons/configure.svg")),
-        ));
-        popup.set_pin_icon(image(
-            &self.pin,
-            fallback(include_bytes!("../ui/icons/window-pin.svg")),
-        ));
-        popup.set_add_icon(image(&self.add, Image::default()));
-        popup.set_remove_icon(image(&self.remove, Image::default()));
-        popup.set_tint_configure(tint(&self.configure));
-        popup.set_tint_pin(tint(&self.pin));
-        popup.set_tint_add(tint(&self.add));
-        popup.set_tint_remove(tint(&self.remove));
+impl std::fmt::Debug for Panel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Panel")
+            .field("layout", &self.layout)
+            .finish_non_exhaustive()
     }
 }
 
 struct Desktop {
-    action_tx: Sender<Action>,
+    action_tx: UnboundedSender<Action>,
     commands: Sender<Command>,
-    session: Session,
-    config: Settings,
     weather: Weather,
-    appearance: Appearance,
-    catalog: Catalog,
     entries: Vec<Entry>,
     counts: HashMap<String, i32>,
     ordinary_counts: Option<HashMap<String, i32>>,
     preview_generation: u64,
     tray: Option<ksni::blocking::Handle<Tray>>,
-    tray_icons: TrayIcons,
-    next_icon_check: Instant,
-    popup: Option<Popup>,
-    popup_transition: Option<PopupTransition>,
-    window: Option<SettingsWindow>,
-    focus_lost: Rc<Cell<bool>>,
-    shown: Instant,
-    tray_point: (i32, i32),
-    pinned: bool,
     taps: LogoTaps,
     updating: Status,
+    removing: Option<String>,
     importing: bool,
     import_result: Option<Result<u32, Fault>>,
     save_at: Option<Instant>,
-    fault: Option<Fault>,
+    fault: Arc<std::sync::Mutex<Option<Fault>>>,
+    instance: std::os::unix::net::UnixDatagram,
+    lost_rx: mpsc::Receiver<LostChibi>,
+    bob_rx: mpsc::Receiver<u64>,
+    portal_palette: Option<theme::UiPalette>,
+    backend: Backend,
+    ui: Panel,
+    settings: Option<Id>,
+    layer: Option<tokio::sync::watch::Sender<Option<Arc<Panel>>>>,
+    click: Option<(i32, i32)>,
+    screens: Vec<Screen>,
+    input: Option<(u32, String)>,
+    tab: usize,
+    languages: Vec<i18n::Language>,
+    icons_expanded: bool,
+    save_error: Option<Fault>,
+    link_error: Option<Fault>,
+    layer_error: Option<Fault>,
+    dialog: Option<ChibiDialog>,
+    drag: Option<(usize, usize)>,
+    last_blur: Option<Instant>,
+    panel_focused: bool,
+    last_toggle: Option<Instant>,
+    autostart_error: bool,
+    parts: Vec<crate::about::Part>,
 }
-
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        if self.save_at.is_some() {
+            self.save();
+        }
+        if let Some(tray) = self.tray.take() {
+            tray.shutdown();
+        }
+    }
+}
 impl Desktop {
     fn discover_bob(&mut self, preview: u64) {
         if !self
@@ -280,53 +389,31 @@ impl Desktop {
         }
     }
 
-    fn handle(&mut self, action: Action) {
+    fn act(&mut self, action: Action) -> Task<Message> {
         match action {
-            Action::Toggle(x, y) => {
-                if let Some(popup) = &self.popup {
-                    if self
-                        .popup_transition
-                        .as_ref()
-                        .is_some_and(|transition| transition.closing)
-                    {
-                        self.focus_lost.set(false);
-                        self.shown = Instant::now();
-                        popup
-                            .window()
-                            .with_winit_window(|window| window.focus_window());
-                        self.animate_popup(false);
-                    } else {
-                        self.hide_popup();
-                    }
-                } else {
-                    self.tray_point = (x, y);
-                    if let Err(error) = self.show_popup() {
-                        eprintln!("MAKO-UI-0002: Could not open the tray panel: {error}");
-                    }
-                }
+            Action::Toggle(x, y, token) => {
+                self.ui.activation = token.map(Arc::from);
+                return self.open_panel(Some((x, y)));
             }
-            Action::Dismiss => self.hide_popup(),
+            Action::Pin => self.ui.pinned = !self.ui.pinned,
             Action::Configure(chibis) => {
-                if !self.pinned {
-                    self.hide_popup();
+                if chibis {
+                    self.tab = 1;
                 }
-                if let Err(error) = self.show_settings(chibis) {
-                    eprintln!("MAKO-UI-0007: Could not open settings: {error}");
-                }
+                return self.open_settings();
             }
-            Action::Pin => {
-                self.pinned = !self.pinned;
-                if let Some(popup) = &self.popup {
-                    popup.set_pinned(self.pinned);
-                }
-            }
-            Action::Quit => {
-                let _ = slint::quit_event_loop();
+            Action::Quit => return iced::exit(),
+            Action::HostFinished(Err(error)) if error.code == "MAKO-WL-0002" => {
+                eprintln!("{error}");
+                self.ui.scene_unavailable = true;
+                self.refresh_rows();
             }
             Action::HostFinished(result) => {
-                self.fault = result.err();
-                let _ = slint::quit_event_loop();
+                *self.fault.lock().unwrap() = result.err();
+                return iced::exit();
             }
+            Action::Add(ref id) | Action::Remove(ref id) if self.removing.as_ref() == Some(id) => {}
+            Action::Import | Action::Uninstall(_) if self.removing.is_some() || self.importing => {}
             Action::Add(id) => {
                 if let Some(entry) = self.entries.iter().find(|entry| entry.pack.id == id) {
                     if self.commands.send(Command::Add(entry.pack.clone())).is_ok() {
@@ -344,16 +431,18 @@ impl Desktop {
                 }
             }
             Action::Favorite(id, add) => {
-                if add && !self.config.favorites.contains(&id) {
-                    self.config.favorites.push(id);
+                self.import_result = None;
+                if add && !self.ui.config.favorites.contains(&id) {
+                    self.ui.config.favorites.push(id);
                 } else if !add {
-                    self.config.favorites.retain(|favorite| *favorite != id);
+                    self.ui.config.favorites.retain(|favorite| *favorite != id);
                 }
                 self.schedule_save();
                 self.refresh_rows();
             }
             Action::Move(from, to) => {
                 let visible: Vec<_> = self
+                    .ui
                     .config
                     .favorites
                     .iter()
@@ -364,26 +453,26 @@ impl Desktop {
                 if let (Some(&from), Some(&to)) =
                     (visible.get(from as usize), visible.get(to as usize))
                 {
-                    let id = self.config.favorites.remove(from);
-                    self.config.favorites.insert(to, id);
+                    let id = self.ui.config.favorites.remove(from);
+                    self.ui.config.favorites.insert(to, id);
                     self.schedule_save();
                     self.refresh_rows();
                 }
             }
             Action::Import => {
                 if self.importing {
-                    return;
+                    return Task::none();
                 }
                 self.import_result = None;
                 self.importing = true;
-                self.refresh_status();
+
                 let tx = self.action_tx.clone();
-                let label = self.catalog.text(40).to_owned();
+                let label = self.ui.catalog.text(40).to_owned();
                 std::thread::spawn(move || {
                     let selected = rfd::FileDialog::new()
                         .add_filter(label, &["zip"])
                         .pick_file();
-                    let result = selected.map(|path| pack::import(&path));
+                    let result = selected.map(|path| pack::import(&path).map(Box::new));
                     let _ = tx.send(Action::Imported(result));
                 });
             }
@@ -391,8 +480,11 @@ impl Desktop {
                 self.importing = false;
                 match result {
                     Some(Ok(pack)) => {
-                        self.entries.push(Entry::new(pack));
+                        self.entries.push(Entry::new(*pack));
                         self.import_result = Some(Ok(41));
+                        if self.tab == 1 && self.settings.is_some() {
+                            self.dialog = Some(ChibiDialog::Add);
+                        }
                         self.refresh_rows();
                     }
                     Some(Err(error)) => {
@@ -401,20 +493,42 @@ impl Desktop {
                     }
                     None => {}
                 }
-                self.refresh_status();
             }
             Action::Uninstall(id) => {
-                match pack::uninstall(&id) {
+                if !matches!(&self.dialog, Some(ChibiDialog::Uninstall(key)) if key == &id)
+                    || pack::is_builtin(&id)
+                    || self.ui.config.favorites.contains(&id)
+                {
+                    return Task::none();
+                }
+                self.close_dialog();
+                self.import_result = None;
+                let tx = self.action_tx.clone();
+                let key = id.clone();
+                let done = Box::new(move |result| {
+                    let _ = tx.send(Action::Uninstalled(key, result));
+                });
+                self.removing = Some(id.clone());
+                if self
+                    .commands
+                    .send(Command::Uninstall(id.clone(), done))
+                    .is_err()
+                {
+                    let _ = self.act(Action::Uninstalled(id, Err(host_failure())));
+                }
+            }
+            Action::Uninstalled(id, result) => {
+                self.removing = None;
+                match result {
                     Ok(()) => {
-                        let _ = self.commands.send(Command::Uninstall(id.clone()));
                         self.entries.retain(|entry| entry.pack.id != id);
                         self.counts.remove(&id);
                         if let Some(counts) = &mut self.ordinary_counts {
                             counts.remove(&id);
                         }
-                        self.config.favorites.retain(|favorite| *favorite != id);
-                        if self.config.chibi == id {
-                            self.config.chibi = pack::BUILTIN_ID.to_owned();
+                        self.ui.config.favorites.retain(|favorite| *favorite != id);
+                        if self.ui.config.chibi == id {
+                            self.ui.config.chibi = pack::BUILTIN_ID.to_owned();
                         }
                         self.save();
                         self.import_result = Some(Ok(62));
@@ -425,36 +539,33 @@ impl Desktop {
                         self.import_result = Some(Err(error));
                     }
                 }
-                self.refresh_status();
             }
             Action::Language(index) => {
-                self.config.language = match index {
-                    1 => LanguagePref::En,
-                    2 => LanguagePref::Ru,
-                    _ => LanguagePref::System,
-                };
-                self.catalog = Catalog::load(&self.config.code());
+                self.ui.config.language = index
+                    .checked_sub(1)
+                    .and_then(|i| self.languages.get(i))
+                    .map_or_else(|| "system".to_owned(), |lang| lang.code.clone());
+                self.ui.catalog =
+                    Arc::new(Catalog::load(&self.languages, &self.ui.config.language));
                 let labels = self.tray_labels();
                 if let Some(tray) = &self.tray {
                     tray.update(|tray| tray.labels = labels);
                 }
                 self.schedule_save();
-                self.refresh_style();
+
                 self.refresh_rows();
-                self.refresh_status();
-                self.refresh_weather();
             }
             Action::Theme(index) => {
-                self.config.theme = match index {
+                self.ui.config.theme = match index {
                     1 => ThemePref::Light,
                     2 => ThemePref::Dark,
                     _ => ThemePref::System,
                 };
                 self.schedule_save();
-                self.sync_theme();
+                self.sync_palette();
             }
             Action::InputMode(index) => {
-                self.config.input_mode = match index {
+                self.ui.config.input_mode = match index {
                     1 => InputMode::Background,
                     2 => InputMode::Auto,
                     _ => InputMode::Main,
@@ -462,48 +573,50 @@ impl Desktop {
                 self.apply_settings();
             }
             Action::Precipitation(index) => {
-                self.config.precipitation = match index {
+                self.ui.config.precipitation = match index {
                     0 => PrecipitationMode::Off,
                     2 => PrecipitationMode::Auto,
                     _ => PrecipitationMode::On,
                 };
                 self.weather
-                    .set_enabled(self.config.precipitation == PrecipitationMode::Auto);
+                    .set_enabled(self.ui.config.precipitation == PrecipitationMode::Auto);
                 self.apply_settings();
                 let _ = self.commands.send(Command::Weather(self.weather.kind()));
-                self.refresh_weather();
             }
             Action::SearchCity(query) => {
+                if query.trim().is_empty() && self.ui.config.weather_location.take().is_some() {
+                    self.schedule_save();
+                    let _ = self.commands.send(Command::Weather(weather::Kind::Dry));
+                }
                 self.weather.edit(query);
-                self.refresh_weather();
             }
             Action::ChooseCity(index) => {
                 if let Some(place) = usize::try_from(index)
                     .ok()
                     .and_then(|index| self.weather.select(index))
                 {
-                    self.config.weather_location = Some(place);
+                    self.ui.config.weather_location = Some(place);
                     self.schedule_save();
                     let _ = self.commands.send(Command::Weather(self.weather.kind()));
-                    self.refresh_weather();
                 }
             }
             Action::Snow(size, speed) => {
-                self.config.snow_size = size.clamp(25, 200) as u32;
-                self.config.snow_speed = speed.clamp(25, 200) as u32;
+                self.ui.config.snow_size = size.clamp(25, 200) as u32;
+                self.ui.config.snow_speed = speed.clamp(25, 200) as u32;
                 self.apply_settings();
             }
             Action::Scale(pixels) => {
-                self.config.set_size_px(pixels);
+                self.ui.config.set_size_px(pixels);
                 self.apply_settings();
             }
             Action::Proportions(width, height) => {
-                self.config.width = width.clamp(25, 200) as u32;
-                self.config.height = height.clamp(25, 200) as u32;
-                self.refresh_size_controls();
+                self.ui.config.width = width.clamp(25, 200) as u32;
+                self.ui.config.height = height.clamp(25, 200) as u32;
+
                 self.apply_settings();
             }
             Action::CallVisitor(guest) => {
+                let _ = self.act(Action::Preview(true));
                 let _ = self.commands.send(Command::Visit(guest));
             }
             Action::TestEvent(id) => {
@@ -511,47 +624,52 @@ impl Desktop {
                     0 => TestEvent::Hand,
                     1 => TestEvent::Star,
                     2 => TestEvent::Rift,
-                    _ => return,
+                    _ => return Task::none(),
                 };
+                let _ = self.act(Action::Preview(true));
                 let _ = self.commands.send(Command::Test(event));
             }
             Action::Preview(enabled) => {
-                if enabled != self.config.preview_date.is_some() {
+                if enabled != self.ui.config.preview_date.is_some() {
                     if enabled {
                         self.preview_generation += 1;
                         self.ordinary_counts = Some(self.counts.clone());
-                        self.config.preview_date = Some(Date::today());
+                        self.ui.config.preview_date = Some(Date::today());
                     } else {
-                        self.config.preview_date = None;
+                        self.ui.config.preview_date = None;
                         self.counts = self.ordinary_counts.take().expect("ordinary scene counts");
                     }
-                    let _ = self.commands.send(Command::Appearance(self.config.clone()));
+                    let _ = self
+                        .commands
+                        .send(Command::Appearance(self.ui.config.clone()));
                     self.refresh_rows();
-                    self.refresh_date_controls();
                 }
             }
             Action::Date(day, month, year) => {
-                if self.config.preview_date.is_some() {
-                    self.config.preview_date = Some(Date::new(day, month, year));
-                    let _ = self.commands.send(Command::Appearance(self.config.clone()));
+                if self.ui.config.preview_date.is_some() {
+                    self.ui.config.preview_date = Some(Date::new(day, month, year));
+                    let _ = self
+                        .commands
+                        .send(Command::Appearance(self.ui.config.clone()));
                 }
-                self.refresh_date_controls();
             }
+
             Action::Logo => {
                 if self.taps.push(Instant::now()) {
-                    if let Some(window) = &self.window {
-                        let open = !window.get_dev_open();
-                        window.set_dev_open(open);
-                        window.set_tab(if open { 3 } else { 2 });
+                    self.ui.config.dev_tab = !self.ui.config.dev_tab;
+                    self.schedule_save();
+                    if !self.ui.config.dev_tab {
+                        self.icons_expanded = false;
+                        let _ = self.act(Action::Preview(false));
                     }
                 }
             }
             Action::Check => {
                 if !self.updating.can_check() {
-                    return;
+                    return Task::none();
                 }
                 self.updating = Status::Checking;
-                self.refresh_status();
+
                 let tx = self.action_tx.clone();
                 std::thread::spawn(move || {
                     let _ = tx.send(Action::Updated(updates::check()));
@@ -566,82 +684,24 @@ impl Desktop {
                         Status::Failed(error)
                     }
                 };
-                self.refresh_status();
             }
             Action::Link(url) => {
+                let tx = self.action_tx.clone();
                 std::thread::spawn(move || {
-                    if let Err(error) = updates::open_link(&url) {
-                        eprintln!("MAKO-UI-0005: Could not open a link: {error}");
-                    }
+                    let failure = updates::open_link(&url)
+                        .err()
+                        .map(|error| Fault::new("MAKO-UI-0005", error.to_string()));
+                    let _ = tx.send(Action::LinkOpened(failure));
                 });
             }
-        }
-    }
-
-    fn tick(&mut self) {
-        let previous = self.weather.kind();
-        if self.weather.tick(|| self.config.code()) {
-            if previous != self.weather.kind() {
-                let _ = self.commands.send(Command::Weather(self.weather.kind()));
-            }
-            self.refresh_weather();
-        }
-        if self.save_at.is_some_and(|when| Instant::now() >= when) {
-            self.save();
-        }
-        if self.popup.is_some()
-            && !self.pinned
-            && self.focus_lost.get()
-            && self.shown.elapsed() > POPUP_DURATION
-        {
-            self.hide_popup();
-        }
-        if let (Some(popup), Some(transition)) = (&self.popup, &self.popup_transition) {
-            let t = (transition.started.elapsed().as_secs_f32() / POPUP_DURATION.as_secs_f32())
-                .min(1.0);
-            popup.set_reveal(transition.reveal(t));
-            if t >= 1.0 {
-                if transition.closing {
-                    let _ = popup.hide();
-                    self.popup = None;
+            Action::LinkOpened(error) => {
+                if let Some(e) = &error {
+                    eprintln!("{e}");
                 }
-                self.popup_transition = None;
+                self.link_error = error;
             }
         }
-        if self.popup_transition.is_none() && Instant::now() >= self.next_icon_check {
-            if self.config.preview_date.is_none()
-                && self
-                    .window
-                    .as_ref()
-                    .is_some_and(|window| window.get_dev_open())
-            {
-                self.refresh_date_controls();
-            }
-            self.next_icon_check = Instant::now() + Duration::from_secs(1);
-            self.sync_theme();
-            let theme = icons::Theme::load();
-            if theme != self.tray_icons.theme {
-                self.tray_icons = TrayIcons::load(theme);
-                if let Some(popup) = &self.popup {
-                    self.tray_icons.apply(popup);
-                }
-            }
-        }
-    }
-
-    fn sync_theme(&mut self) {
-        let appearance = Appearance::load(self.config.theme);
-        if appearance == self.appearance {
-            return;
-        }
-        if appearance.dark != self.appearance.dark {
-            if let Some(tray) = &self.tray {
-                let icon = tray_icon(appearance.dark);
-                tray.update(|tray| tray.icon = icon);
-            }
-        }
-        self.appearance = appearance;
-        self.refresh_style();
+        self.relayout()
     }
 
     fn schedule_save(&mut self) {
@@ -650,256 +710,25 @@ impl Desktop {
 
     fn save(&mut self) {
         self.save_at = None;
-        if let Err(error) = self.config.save() {
+        self.save_error = self.ui.config.save().err();
+        if let Some(error) = &self.save_error {
+            self.save_at = Some(Instant::now() + Duration::from_secs(10));
             eprintln!("{error}");
         }
     }
 
     fn apply_settings(&mut self) {
         self.schedule_save();
-        let _ = self.commands.send(Command::Appearance(self.config.clone()));
+        let _ = self
+            .commands
+            .send(Command::Appearance(self.ui.config.clone()));
     }
 
     fn tray_labels(&self) -> [String; 2] {
         [
-            self.catalog.text(16).into(),
-            self.catalog.text(ID_QUIT).into(),
+            self.ui.catalog.text(16).into(),
+            self.ui.catalog.text(ID_QUIT).into(),
         ]
-    }
-
-    fn animate_popup(&mut self, closing: bool) {
-        if let Some(popup) = &self.popup {
-            self.popup_transition = Some(PopupTransition {
-                started: Instant::now(),
-                from: popup.get_reveal(),
-                closing,
-            });
-        }
-    }
-
-    fn hide_popup(&mut self) {
-        if !self
-            .popup_transition
-            .as_ref()
-            .is_some_and(|transition| transition.closing)
-        {
-            self.animate_popup(true);
-        }
-    }
-
-    fn show_popup(&mut self) -> Result<(), slint::PlatformError> {
-        CREATING_POPUP.set(true);
-        let result = self.create_popup();
-        CREATING_POPUP.set(false);
-        result
-    }
-
-    fn create_popup(&mut self) -> Result<(), slint::PlatformError> {
-        let popup = Popup::new()?;
-        popup.set_pinned(self.pinned);
-        popup.set_reveal(0.0);
-        self.tray_icons.apply(&popup);
-        popup.set_rows(model(self.favorite_rows()));
-        style_popup(&popup, self.translations(), &self.appearance);
-        let tx = self.action_tx.clone();
-        popup.on_configure(move |chibis| {
-            let _ = tx.send(Action::Configure(chibis));
-        });
-        let tx = self.action_tx.clone();
-        popup.on_pin_toggled(move || {
-            let _ = tx.send(Action::Pin);
-        });
-        let tx = self.action_tx.clone();
-        popup.on_add_instance(move |id| {
-            let _ = tx.send(Action::Add(id.to_string()));
-        });
-        let tx = self.action_tx.clone();
-        popup.on_remove_instance(move |id| {
-            let _ = tx.send(Action::Remove(id.to_string()));
-        });
-        let focused = self.focus_lost.clone();
-        focused.set(false);
-        let seen_focus = Cell::new(false);
-        let tx = self.action_tx.clone();
-        let point = self.tray_point;
-        let x11 = matches!(self.session, Session::X11);
-        popup.window().on_winit_window_event(move |window, event| {
-            if x11 && matches!(event, winit::event::WindowEvent::Resized(_)) {
-                window.with_winit_window(|native| crate::place::x11(native, point));
-            }
-            if let winit::event::WindowEvent::Focused(active) = event {
-                if *active {
-                    seen_focus.set(true);
-                }
-                focused.set(!*active && seen_focus.get());
-            }
-            if let winit::event::WindowEvent::KeyboardInput { event, .. } = event {
-                if event.state.is_pressed()
-                    && event.logical_key == winit::keyboard::NamedKey::Escape
-                {
-                    let _ = tx.send(Action::Dismiss);
-                    return EventResult::PreventDefault;
-                }
-            }
-            EventResult::Propagate
-        });
-        let tx = self.action_tx.clone();
-        popup.window().on_close_requested(move || {
-            let _ = tx.send(Action::Dismiss);
-            slint::CloseRequestResponse::KeepWindowShown
-        });
-        self.shown = Instant::now();
-        popup.show()?;
-        if matches!(self.session, Session::X11) {
-            let point = self.tray_point;
-            popup
-                .window()
-                .with_winit_window(|window| crate::place::x11(window, point));
-        }
-        self.popup = Some(popup);
-        self.animate_popup(false);
-        Ok(())
-    }
-
-    fn show_settings(&mut self, chibis: bool) -> Result<(), slint::PlatformError> {
-        if self.window.is_none() {
-            let window = SettingsWindow::new()?;
-            let tx = &self.action_tx;
-            macro_rules! connect {
-                ($callback:ident, $action:expr) => {{
-                    let tx = tx.clone();
-                    window.$callback(move || {
-                        let _ = tx.send($action);
-                    });
-                }};
-                ($callback:ident, $action:expr, $value:ident) => {{
-                    let tx = tx.clone();
-                    window.$callback(move |$value| {
-                        let _ = tx.send($action);
-                    });
-                }};
-                ($callback:ident, $action:expr, $left:ident, $right:ident) => {{
-                    let tx = tx.clone();
-                    window.$callback(move |$left, $right| {
-                        let _ = tx.send($action);
-                    });
-                }};
-            }
-            connect!(on_language_selected, Action::Language(index), index);
-            connect!(on_theme_selected, Action::Theme(index), index);
-            connect!(on_input_mode_selected, Action::InputMode(index), index);
-            connect!(
-                on_precipitation_selected,
-                Action::Precipitation(index),
-                index
-            );
-            connect!(on_city_edited, Action::SearchCity(query.to_string()), query);
-            connect!(on_city_selected, Action::ChooseCity(index), index);
-            connect!(on_snow_selected, Action::Snow(size, speed), size, speed);
-            connect!(on_size_selected, Action::Scale(value), value);
-            connect!(
-                on_proportions_selected,
-                Action::Proportions(width, height),
-                width,
-                height
-            );
-            connect!(on_add_favorite, Action::Favorite(id.to_string(), true), id);
-            connect!(
-                on_remove_favorite,
-                Action::Favorite(id.to_string(), false),
-                id
-            );
-            connect!(on_move_favorite, Action::Move(from, to), from, to);
-            connect!(on_import_zip, Action::Import);
-            connect!(on_uninstall_chibi, Action::Uninstall(id.to_string()), id);
-            connect!(on_preview_selected, Action::Preview(enabled), enabled);
-            connect!(on_call_santa, Action::CallVisitor(VisitorKind::Santa));
-            connect!(on_call_ufo, Action::CallVisitor(VisitorKind::Ufo));
-            connect!(on_call_event, Action::TestEvent(id), id);
-            let date_tx = tx.clone();
-            window.on_date_selected(move |day, month, year| {
-                let _ = date_tx.send(Action::Date(day, month, year));
-            });
-            connect!(on_logo_tapped, Action::Logo);
-            connect!(on_check_update, Action::Check);
-            connect!(on_open_link, Action::Link(url.to_string()), url);
-            let tx = tx.clone();
-            let quit_on_close = self.tray.is_none();
-            window.window().on_close_requested(move || {
-                if quit_on_close {
-                    let _ = tx.send(Action::Quit);
-                }
-                slint::CloseRequestResponse::HideWindow
-            });
-            window.set_version(env!("CARGO_PKG_VERSION").into());
-            window.set_parts(model(
-                crate::about::parts()
-                    .into_iter()
-                    .map(|part| Attribution {
-                        name: part.name.into(),
-                        upstream: part.upstream.into(),
-                        detail: part.detail.into(),
-                        url: part.url.into(),
-                    })
-                    .collect(),
-            ));
-            self.window = Some(window);
-        }
-        let window = self.window.as_ref().expect("settings window");
-        if chibis {
-            window.set_tab(1);
-        }
-        window.set_language_index(match self.config.language {
-            LanguagePref::System => 0,
-            LanguagePref::En => 1,
-            LanguagePref::Ru => 2,
-        });
-        window.set_theme_index(match self.config.theme {
-            ThemePref::System => 0,
-            ThemePref::Light => 1,
-            ThemePref::Dark => 2,
-        });
-        window.set_input_mode_index(match self.config.input_mode {
-            InputMode::Main => 0,
-            InputMode::Background => 1,
-            InputMode::Auto => 2,
-        });
-        window.set_precipitation_mode(self.config.precipitation.index());
-        window.set_snow_size(self.config.snow_size as f32);
-        window.set_snow_speed(self.config.snow_speed as f32);
-        window.set_width_value(self.config.width as i32);
-        window.set_height_value(self.config.height as i32);
-        self.refresh_size_controls();
-        self.refresh_date_controls();
-        self.refresh_style();
-        self.refresh_rows();
-        self.refresh_status();
-        self.refresh_weather();
-        window.show()?;
-        window
-            .window()
-            .with_winit_window(|native| native.focus_window());
-        Ok(())
-    }
-
-    fn refresh_size_controls(&self) {
-        if let Some(window) = &self.window {
-            let (min, max) = self.config.size_range_px();
-            window.set_size_minimum(min);
-            window.set_size_maximum(max);
-            window.set_size_value(self.config.size_px());
-        }
-    }
-
-    fn refresh_date_controls(&self) {
-        if let Some(window) = &self.window {
-            let date = self.config.preview_date.unwrap_or_else(Date::today);
-            window.set_preview_date(self.config.preview_date.is_some());
-            window.set_date_year(date.year);
-            window.set_date_month(date.month);
-            window.set_date_days(date.days());
-            window.set_date_day(date.day);
-        }
     }
 
     fn row(&self, entry: &Entry) -> ChibiRow {
@@ -907,20 +736,21 @@ impl Desktop {
         ChibiRow {
             id: id.into(),
             name: match id.as_str() {
-                pack::BUILTIN_ID => self.catalog.text(ID_NAME).into(),
-                pack::LION_ID => self.catalog.text(64).into(),
-                pack::TURTLE_ID => self.catalog.text(68).into(),
+                pack::BUILTIN_ID => self.ui.catalog.text(ID_NAME).into(),
+                pack::LION_ID => self.ui.catalog.text(64).into(),
+                pack::TURTLE_ID => self.ui.catalog.text(68).into(),
                 _ => entry.pack.name.as_str().into(),
             },
             face: entry.face.clone(),
             count: self.counts.get(id).copied().unwrap_or(0),
-            added: self.config.favorites.contains(id),
+            added: self.ui.config.favorites.contains(id),
             builtin: pack::is_builtin(id),
         }
     }
 
     fn favorite_rows(&self) -> Vec<ChibiRow> {
-        self.config
+        self.ui
+            .config
             .favorites
             .iter()
             .filter_map(|id| self.entries.iter().find(|entry| entry.pack.id == *id))
@@ -928,139 +758,580 @@ impl Desktop {
             .collect()
     }
 
-    fn refresh_rows(&self) {
-        let favorites = self.favorite_rows();
-        let favorite_count = favorites.len() as i32;
-        let rows = model(favorites);
-        if let Some(popup) = &self.popup {
-            popup.set_rows(rows.clone());
+    fn refresh_rows(&mut self) {
+        self.ui.rows = self.favorite_rows();
+        if let Some(tray) = &self.tray {
+            let count: i32 = self.counts.values().sum();
+            let summary = if self.ui.scene_unavailable {
+                self.ui.tr(148)
+            } else {
+                format!("{}: {count}", self.ui.tr(168))
+            };
+            tray.update(move |t| t.summary = summary);
         }
-        if let Some(window) = &self.window {
-            let mut installed = self.favorite_rows();
-            installed.extend(
-                self.entries
-                    .iter()
-                    .filter(|entry| !self.config.favorites.contains(&entry.pack.id))
-                    .map(|entry| self.row(entry)),
+    }
+    fn tick(&mut self) -> Task<Message> {
+        if TERMINATING.load(Ordering::Relaxed) {
+            return iced::exit();
+        }
+        let mut activate = [0; 8];
+        if self.instance.recv(&mut activate).is_ok() && &activate == b"settings" {
+            return self.open_settings();
+        }
+        let mut changed = false;
+        while let Ok(preview) = self.bob_rx.try_recv() {
+            self.discover_bob(preview);
+            changed = true;
+        }
+        while let Ok(lost) = self.lost_rx.try_recv() {
+            self.lose_chibi(lost);
+            changed = true;
+        }
+        let previous = self.weather.kind();
+        if self.weather.tick(|| self.ui.catalog.code.clone()) && previous != self.weather.kind() {
+            let _ = self.commands.send(Command::Weather(self.weather.kind()));
+        }
+        if self.save_at.is_some_and(|at| Instant::now() >= at) {
+            self.save();
+        }
+        if changed {
+            self.publish_panel();
+        }
+        Task::none()
+    }
+    fn sync_palette(&mut self) -> bool {
+        let palette = if self.ui.config.theme == ThemePref::System {
+            self.portal_palette.clone()
+        } else {
+            None
+        }
+        .unwrap_or_else(|| theme::system_palette(self.ui.config.theme.key(), None));
+        if palette != self.ui.palette {
+            self.ui.palette = palette;
+            if let Some(tray) = &self.tray {
+                let icon = tray_icon(self.ui.palette.window.is_dark());
+                tray.update(|t| t.icon = icon);
+            }
+            self.ui.reload_graphics();
+            return true;
+        }
+        false
+    }
+    fn publish_panel(&self) {
+        if let Some(layer) = &self.layer {
+            layer.send_replace(self.ui.panel.map(|_| Arc::new(self.ui.clone())));
+        }
+    }
+    pub fn subscription(&self) -> Subscription<Message> {
+        use Message::*;
+        let mut list = vec![iced::event::listen_with(|event, _, id| match event {
+            iced::Event::Window(event) => Some(Window(id, event)),
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                Some(Message::Key(id, key, modifiers.shift()))
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => {
+                Some(CheckInput)
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+                Some(Release)
+            }
+            _ => None,
+        })];
+        if self.portal_palette.is_none() {
+            list.push(iced::time::every(Duration::from_secs(2)).map(|_| ThemePoll));
+        }
+
+        // X11 resize events can coalesce and drop the last redraw of a transition.
+        if self.backend == Backend::X11 && self.ui.motion.is_some_and(|m| m.height > 0) {
+            if let Some(id) = self.ui.panel {
+                list.push(
+                    iced::time::every(Duration::from_millis(16))
+                        .with(id)
+                        .map(|(id, _)| Frame(id)),
+                );
+            }
+        }
+
+        list.push(iced::time::every(Duration::from_millis(150)).map(|_| Tick));
+        Subscription::batch(list)
+    }
+    fn dismiss(&mut self) -> Task<Message> {
+        let Some(id) = self.ui.panel.filter(|_| !self.ui.closing()) else {
+            return Task::none();
+        };
+        let animate = self.ui.config.tray_animations && self.backend != Backend::Wayland;
+        let height = if animate {
+            self.ui.surface().map_or(0, Layout::height)
+        } else {
+            0
+        };
+        self.ui.motion = Some(Motion::new(Transition::Close, height, 0));
+        if height == 0 && self.layer.is_none() {
+            return window::close(id);
+        }
+        Task::none()
+    }
+
+    fn open_panel(&mut self, click: Option<(i32, i32)>) -> Task<Message> {
+        if self
+            .last_toggle
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(220))
+        {
+            return Task::none();
+        }
+        self.last_toggle = Some(Instant::now());
+        if self.ui.panel.is_some() {
+            return self.dismiss();
+        }
+        if self
+            .last_blur
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(220))
+        {
+            return Task::none();
+        }
+
+        self.ui.reload_graphics();
+        self.click = click;
+
+        if self.backend == Backend::X11 {
+            self.screens = shell::x11_screens();
+        }
+        let layout = shell::layout(
+            &self.ui.config,
+            self.ui.rows.len() as u32,
+            &self.screens,
+            self.click,
+        );
+        let animate = self.ui.config.tray_animations && self.backend != Backend::Wayland;
+        let (id, task) = match self.backend {
+            Backend::Layer => (Id::unique(), Task::none()),
+            Backend::X11 if animate => layout.cropped(1).open(self.backend),
+            _ => layout.open(self.backend),
+        };
+        self.ui.panel = Some(id);
+        self.panel_focused = false;
+        self.ui.layout = Some(layout);
+        self.ui.motion = animate.then(|| Motion::new(Transition::Open, 1, layout.height()));
+        task
+    }
+
+    fn open_settings(&mut self) -> Task<Message> {
+        let dismiss = if self.ui.pinned {
+            Task::none()
+        } else {
+            self.dismiss()
+        };
+        self.ui.reload_graphics();
+        self.languages = i18n::languages();
+        if let Some(id) = self.settings {
+            return Task::batch([dismiss, window::minimize(id, false), window::gain_focus(id)]);
+        }
+        let (w, h) = (
+            self.ui.config.settings_width,
+            self.ui.config.settings_height,
+        );
+        let (id, task) = window::open(window::Settings {
+            size: Size::new(w as f32, h as f32),
+            min_size: Some(Size::new(360., 240.)),
+            max_size: Some(Size::new(2200., 1800.)),
+            resizable: !self.ui.config.lock_window_size,
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: "io.github.yrmuq.mako".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        self.settings = Some(id);
+        Task::batch([dismiss, task.discard()])
+    }
+
+    fn resize_settings(&mut self) -> Task<Message> {
+        let Some(id) = self.settings else {
+            return Task::none();
+        };
+        let cfg = &self.ui.config;
+        let size = Size::new(cfg.settings_width as f32, cfg.settings_height as f32);
+        let locked = cfg.lock_window_size;
+        let minimum = if locked { size } else { Size::new(360., 240.) };
+        let maximum = if locked {
+            size
+        } else {
+            Size::new(2200., 1800.)
+        };
+        Task::batch([
+            window::set_resizable(id, !locked),
+            window::set_min_size(id, Some(minimum)),
+            window::set_max_size(id, Some(maximum)),
+            window::resize(id, size),
+        ])
+    }
+
+    fn relayout(&mut self) -> Task<Message> {
+        if let Some(id) = self.ui.panel.filter(|_| !self.ui.closing()) {
+            let next = shell::layout(
+                &self.ui.config,
+                self.ui.rows.len() as u32,
+                &self.screens,
+                self.click,
             );
-            window.set_favorite_count(favorite_count);
-            window.set_installed(model(installed));
+            if !self
+                .ui
+                .layout
+                .is_some_and(|old| old.same_surface(next, self.backend))
+                || !self.ui.config.tray_animations
+            {
+                self.ui.layout = Some(next);
+                self.ui.motion = None;
+                if self.layer.is_none() {
+                    return next.resize(self.backend, id);
+                }
+            }
         }
+        Task::none()
     }
-
-    fn refresh_weather(&self) {
-        let Some(window) = &self.window else { return };
-        window.set_city_query(self.weather.query().into());
-        window.set_city_suggestions(model(
-            self.weather
-                .matches()
-                .iter()
-                .map(|place| place.label().into())
-                .collect(),
-        ));
-        let status = self.weather.status();
-        let text = match status {
-            weather::Status::Idle => String::new(),
-            weather::Status::Searching => self.catalog.text(74).into(),
-            weather::Status::NoMatches => self.catalog.text(75).into(),
-            weather::Status::Loading => self.catalog.text(77).into(),
-            weather::Status::Ready => self.catalog.text(78).into(),
-            weather::Status::Failed(error) => self.catalog.fault(error),
-        };
-        window.set_weather_status(text.into());
-        window.set_weather_ready(matches!(status, weather::Status::Ready));
-    }
-
-    fn translations(&self) -> ModelRc<SharedString> {
-        model((0..=82).map(|id| self.catalog.text(id).into()).collect())
-    }
-
-    fn refresh_style(&self) {
-        let strings = self.translations();
-        if let Some(popup) = &self.popup {
-            style_popup(popup, strings.clone(), &self.appearance);
+    fn frame(&mut self, id: Id) -> Task<Message> {
+        if self.ui.panel != Some(id) {
+            return Task::none();
         }
-        if let Some(window) = &self.window {
-            window.global::<Translations>().set_strings(strings);
-            style(&window.global::<Breeze>(), &self.appearance);
-            window.set_dark(self.appearance.dark);
+        let Some(motion) = &mut self.ui.motion else {
+            return Task::none();
+        };
+        let before = motion.height;
+        if !self.ui.config.tray_animations || motion.advance(Instant::now()) {
+            if motion.kind == Transition::Close {
+                motion.height = 0;
+                // Retain the last view and palette until the compositor confirms destruction.
+                if self.layer.is_none() {
+                    return window::close(id);
+                }
+                return Task::none();
+            }
+            self.ui.motion = None;
         }
+        if self.layer.is_none() {
+            if let Some(surface) = self.ui.surface().filter(|s| s.height() != before) {
+                return surface.resize(self.backend, id);
+            }
+        }
+        Task::none()
     }
 
-    fn refresh_status(&self) {
-        let Some(window) = &self.window else { return };
-        let status = match &self.updating {
-            Status::Idle => String::new(),
-            Status::Checking => self.catalog.text(36).into(),
-            Status::Current => self.catalog.text(37).into(),
-            Status::Failed(error) => self.catalog.fault(error),
-            Status::Available(version) => format!("{} {version}", self.catalog.text(39)),
+    fn update(&mut self, msg: Message) -> Task<Message> {
+        match msg {
+            Message::Tick => return self.tick(),
+            Message::ThemePoll | Message::SystemPalette(_) => {
+                if let Message::SystemPalette(p) = msg {
+                    self.portal_palette = p;
+                }
+                if self.sync_palette() && self.ui.panel.is_some() {
+                    self.publish_panel();
+                }
+                return Task::none();
+            }
+            _ => {}
+        }
+        let was = self.ui.panel;
+        let settings_only = msg.settings_only(
+            self.settings,
+            self.input.as_ref().map(|(id, _)| *id),
+            self.drag.is_some(),
+        );
+        let task = self.handle(msg);
+        if was != self.ui.panel || (!settings_only && self.ui.panel.is_some()) {
+            self.publish_panel();
+        }
+        task
+    }
+    fn close_dialog(&mut self) {
+        self.dialog = match self.dialog.take() {
+            Some(ChibiDialog::Uninstall(_)) => Some(ChibiDialog::Add),
+            _ => {
+                self.import_result = None;
+                None
+            }
         };
-        window.set_update_status(status.into());
-        window.set_update_available(matches!(self.updating, Status::Available(_)));
-        window.set_checking(!self.updating.can_check());
-        window.set_importing(self.importing);
-        let message = match &self.import_result {
-            Some(Ok(id)) => self.catalog.text(*id).to_owned(),
-            Some(Err(error)) => self.catalog.fault(error),
-            None => String::new(),
-        };
-        window.set_status(message.into());
+    }
+
+    fn handle(&mut self, msg: Message) -> Task<Message> {
+        use Message::*;
+        match msg {
+            CheckInput => {
+                if let Some((id, _)) = self.input.as_ref() {
+                    let n = *id;
+                    return iced::widget::operation::is_focused(format!("{n}"))
+                        .map(move |focused| Focus(n, focused));
+                }
+                return Task::none();
+            }
+            Focus(n, false) if self.input.as_ref().is_some_and(|(id, _)| *id == n) => {
+                return self.handle(CommitInput)
+            }
+            Input(id, value) => {
+                if value.len() <= 5 && value.bytes().all(|b| b.is_ascii_digit()) {
+                    self.input = Some((id, value));
+                }
+                return Task::none();
+            }
+            CommitInput => {
+                if let Some((id, value)) = self.input.take() {
+                    if let Ok(v) = value.parse() {
+                        return self.handle(Change(id, v));
+                    }
+                }
+                return Task::none();
+            }
+            Change(id, value) => {
+                self.input = None;
+                let cfg = &self.ui.config;
+                let v = value.max(0) as u32;
+                let date = cfg.preview_date.unwrap_or_else(Date::today);
+                let next = match id {
+                    126 => Zoom(v),
+                    127 => Columns(v),
+                    135 => Width(v),
+                    136 => Height(v),
+                    138 => LogoSize(v),
+                    25 => Act(Action::Proportions(value, cfg.height as i32)),
+                    26 => Act(Action::Proportions(cfg.width as i32, value)),
+                    50 => Act(Action::Snow(value, cfg.snow_speed as i32)),
+                    51 => Act(Action::Snow(cfg.snow_size as i32, value)),
+                    54 => Act(Action::Date(value, date.month, date.year)),
+                    55 => Act(Action::Date(date.day, value, date.year)),
+                    56 => Act(Action::Date(date.day, date.month, value)),
+                    _ => return Task::none(),
+                };
+                return self.handle(next);
+            }
+            Act(a) => return self.act(a),
+            LayerStopped(error) => {
+                eprintln!("MAKO-UI-0002: Layer panel unavailable: {error}");
+                self.layer_error = Some(Fault::new("MAKO-UI-0002", error));
+                self.layer = None;
+                self.backend = Backend::Wayland;
+                if self.ui.panel.take().is_some() {
+                    self.last_toggle = None;
+                    self.ui.motion = None;
+                    return self.open_panel(self.click);
+                }
+                return Task::none();
+            }
+            Tab(n) => {
+                let _ = self.handle(CommitInput);
+                self.tab = n;
+                self.dialog = None;
+                self.drag = None;
+                if n == 2 && self.ui.config.auto_updates {
+                    return self.act(Action::Check);
+                }
+                return Task::none();
+            }
+            ShowDialog(dialog) => {
+                self.dialog = Some(dialog);
+                self.drag = None;
+                return Task::none();
+            }
+            CloseDialog => {
+                self.close_dialog();
+                return Task::none();
+            }
+            Drag(i) => {
+                self.drag = Some((i, i));
+                return Task::none();
+            }
+            Hover(i) => {
+                if let Some((_, to)) = &mut self.drag {
+                    *to = i;
+                }
+                return Task::none();
+            }
+            Release => {
+                if let Some((from, to)) = self.drag.take() {
+                    if from != to {
+                        return self.act(Action::Move(from as i32, to as i32));
+                    }
+                }
+                return Task::none();
+            }
+            Autostart(on) => {
+                self.autostart_error =
+                    config::apply_autostart(on, &config::autostart_path()).is_err();
+                if self.autostart_error {
+                    return Task::none();
+                }
+                self.ui.config.autostart = on;
+            }
+            Automatic(on) => self.ui.config.auto_updates = on,
+            Position(n) => self.ui.config.panel_position = n.min(8) as u32,
+            Animate(on) => self.ui.config.tray_animations = on,
+            Tiles(on) => self.ui.config.tiles = on,
+            Zoom(value) => self.ui.config.panel_scale = config::panel_scale(value),
+            Columns(value) => self.ui.config.tile_columns = value.clamp(3, 6),
+            LogoSize(n) => self.ui.config.logo_size = n.clamp(32, 256),
+            LockSize(on) => self.ui.config.lock_window_size = on,
+            Width(n) => self.ui.config.settings_width = n.clamp(360, 2200),
+            Height(n) => self.ui.config.settings_height = n.clamp(240, 1800),
+            Reset => {
+                self.input = None;
+                let cfg = &mut self.ui.config;
+                cfg.theme = ThemePref::System;
+                cfg.tiles = true;
+                cfg.panel_position = 0;
+                cfg.panel_scale = 100;
+                cfg.tile_columns = 3;
+                cfg.tray_animations = true;
+                cfg.scale = Settings::default().scale;
+                self.apply_settings();
+                self.sync_palette();
+                return self.act(Action::Language(0));
+            }
+            Icons => {
+                self.icons_expanded = !self.icons_expanded;
+                return Task::none();
+            }
+            ResetDev => {
+                self.input = None;
+                let cfg = &mut self.ui.config;
+                cfg.settings_width = 600;
+                cfg.settings_height = 650;
+                cfg.logo_size = 100;
+                cfg.lock_window_size = true;
+                cfg.auto_updates = false;
+                cfg.width = 100;
+                cfg.height = 100;
+                cfg.snow_size = 100;
+                cfg.snow_speed = 100;
+                self.apply_settings();
+                let _ = self.act(Action::Preview(false));
+            }
+            Shell(event) => {
+                match event {
+                    ShellEvent::OutputAdded(o) | ShellEvent::OutputUpdated(o) => {
+                        self.screens.retain(|m| m.id != o.id);
+                        let size = o.logical_size.or_else(|| {
+                            o.modes.iter().find(|m| m.current).map(|m| {
+                                let s = o.scale_factor.max(1);
+                                (m.dimensions.0 / s, m.dimensions.1 / s)
+                            })
+                        });
+                        if let Some(size) = size {
+                            self.screens.push(Screen {
+                                id: o.id,
+                                origin: o.logical_position.unwrap_or(o.location),
+                                size,
+                            });
+                        }
+                    }
+                    ShellEvent::OutputRemoved(o) => self.screens.retain(|m| m.id != o.id),
+                    _ => return Task::none(),
+                }
+                return self.relayout();
+            }
+            Mapped(id) => {
+                if self.ui.panel == Some(id) && self.backend == Backend::X11 {
+                    return window::gain_focus(id);
+                }
+                return Task::none();
+            }
+            CheckBlur(id, at) => {
+                if self.ui.panel == Some(id) && self.last_blur == Some(at) && !self.ui.pinned {
+                    return self.dismiss();
+                }
+                return Task::none();
+            }
+            Window(id, event) => match event {
+                Win::Focused if self.ui.panel == Some(id) => {
+                    self.panel_focused = true;
+                    self.last_blur = None;
+                    return Task::none();
+                }
+
+                Win::Closed => {
+                    if self.ui.panel == Some(id) {
+                        self.ui.panel = None;
+                        self.ui.motion = None;
+                        self.ui.layout = None;
+                    }
+                    if self.settings == Some(id) {
+                        self.settings = None;
+                        self.dialog = None;
+                        self.drag = None;
+                        if self.tray.is_none() {
+                            return iced::exit();
+                        }
+                    }
+                    return Task::none();
+                }
+                Win::Unfocused if self.ui.panel == Some(id) && !self.ui.pinned => {
+                    // X11 may report the initial unfocused state before the WM grants focus.
+                    if self.backend == Backend::X11 && !self.panel_focused {
+                        return Task::none();
+                    }
+                    // Seat changes can produce a leave/enter pair on the same surface.
+                    let at = Instant::now();
+                    self.last_blur = Some(at);
+                    return Task::perform(
+                        async { tokio::time::sleep(Duration::from_millis(75)).await },
+                        move |_| CheckBlur(id, at),
+                    );
+                }
+                Win::Resized(size) if self.settings == Some(id) => {
+                    if self.ui.config.lock_window_size {
+                        return Task::none();
+                    }
+
+                    let (w, h) = (
+                        size.width.round().clamp(360., 2200.) as u32,
+                        size.height.round().clamp(240., 1800.) as u32,
+                    );
+                    if (w, h)
+                        != (
+                            self.ui.config.settings_width,
+                            self.ui.config.settings_height,
+                        )
+                    {
+                        self.ui.config.settings_width = w;
+                        self.ui.config.settings_height = h;
+                        self.schedule_save();
+                    }
+                    return Task::none();
+                }
+                _ => return Task::none(),
+            },
+            Key(id, iced::keyboard::Key::Named(key), shift) => {
+                use iced::keyboard::key::Named;
+                if key == Named::Escape {
+                    if self.ui.panel == Some(id) {
+                        return self.dismiss();
+                    }
+                    if self.dialog.is_none() {
+                        return window::close(id);
+                    }
+                    self.close_dialog();
+                }
+                if key == Named::Tab {
+                    return if shift {
+                        iced::widget::operation::focus_previous()
+                    } else {
+                        iced::widget::operation::focus_next()
+                    };
+                }
+                return Task::none();
+            }
+            Frame(id) => return self.frame(id),
+            _ => return Task::none(),
+        }
+        self.schedule_save();
+        if matches!(msg, LockSize(_) | Width(_) | Height(_) | ResetDev) {
+            return self.resize_settings();
+        }
+        self.relayout()
     }
 }
-
-fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::from(Rc::new(VecModel::from(items)))
-}
-
-fn style_popup(popup: &Popup, strings: ModelRc<SharedString>, appearance: &Appearance) {
-    popup.global::<Translations>().set_strings(strings);
-    style(&popup.global::<Breeze>(), appearance);
-    popup.set_dark(appearance.dark);
-}
-
-fn style(breeze: &Breeze<'_>, appearance: &Appearance) {
-    let color = |rgb| slint::Color::from_argb_encoded(0xff000000 | rgb);
-    breeze.set_window(color(appearance.window));
-    breeze.set_button(color(appearance.button));
-    breeze.set_button_hover(color(appearance.hover));
-    breeze.set_fg(color(appearance.text));
-    breeze.set_inactive(color(appearance.inactive));
-    breeze.set_frame(color(appearance.frame));
-    breeze.set_selection(color(appearance.accent));
-    breeze.set_selection_fg(color(appearance.accent_text));
-    breeze.set_outline(color(appearance.accent));
-    breeze.set_font_family(appearance.font_family.as_str().into());
-    breeze.set_font_size(appearance.font_size);
-}
-
-fn window_attributes(
-    attributes: winit::window::WindowAttributes,
-) -> winit::window::WindowAttributes {
-    use winit::platform::x11::{WindowAttributesExtX11, WindowType};
-    let popup = CREATING_POPUP.get();
-    let name = if popup { POPUP } else { "mako" };
-    let attributes = WindowAttributesExtX11::with_name(attributes, name, name);
-    let attributes =
-        winit::platform::wayland::WindowAttributesExtWayland::with_name(attributes, name, name);
-    let attributes = attributes
-        .with_title(name)
-        .with_resizable(!popup)
-        .with_transparent(popup);
-    if popup {
-        attributes
-            .with_decorations(false)
-            .with_x11_window_type(vec![WindowType::PopupMenu])
-    } else {
-        attributes
-    }
-}
-
 fn tray_icon(dark: bool) -> Vec<ksni::Icon> {
     let color = if dark {
-        [234, 238, 245, 255]
+        [236, 239, 243, 255]
     } else {
-        [38, 41, 51, 255]
+        [42, 46, 53, 255]
     };
     [22, 32]
         .map(|size| {
@@ -1112,51 +1383,48 @@ fn tray_icon(dark: bool) -> Vec<ksni::Icon> {
         .into()
 }
 
+fn host_failure() -> Fault {
+    Fault::new(
+        "MAKO-UI-0009",
+        "The desktop scene thread stopped unexpectedly",
+    )
+}
+
 pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
-    use winit::platform::{wayland::EventLoopBuilderExtWayland, x11::EventLoopBuilderExtX11};
+    let Some(instance) = config::instance()? else {
+        return Ok(());
+    };
     watch_shutdown()?;
-    let mut event_loop = winit::event_loop::EventLoop::with_user_event();
+    // Select exactly one display backend before starting worker threads.
     match session {
-        Session::Wayland => {
-            event_loop.with_wayland();
-        }
         Session::X11 => {
-            event_loop.with_x11();
+            std::env::remove_var("WAYLAND_DISPLAY");
+            std::env::remove_var("WAYLAND_SOCKET");
         }
+        Session::Wayland => std::env::remove_var("DISPLAY"),
     }
-    slint::BackendSelector::new()
-        .backend_name("winit".into())
-        .renderer_name("femtovg".into())
-        .with_winit_event_loop_builder(event_loop)
-        .with_winit_window_attributes_hook(window_attributes)
-        .select()
-        .map_err(|error| {
-            Fault::new(
-                "MAKO-UI-0001",
-                format!("Could not select the UI backend: {error}"),
-            )
-        })?;
     let (fullscreen, fullscreen_rx) = mpsc::channel();
     let _placement = match session {
         Session::Wayland => match crate::place::Kwin::install(fullscreen) {
             Ok(script) => Some(script),
             Err(error) => {
-                eprintln!("MAKO-UI-0003: KWin positioning unavailable: {error}");
+                eprintln!("MAKO-UI-0003: KWin workspace tracking unavailable: {error}");
                 None
             }
         },
         Session::X11 => None,
     };
-    let config = Settings::load();
-    let catalog = Catalog::load(&config.code());
-    let tray_icons = TrayIcons::load(icons::Theme::load());
+    let config = Settings::load()?;
+    let languages = i18n::languages();
+    let catalog = Catalog::load(&languages, &config.language);
+
     let mut entries: Vec<_> = pack::installed().into_iter().map(Entry::new).collect();
     let first = entries
         .iter()
         .find(|entry| entry.pack.id == config.chibi)
         .map(|entry| entry.pack.clone())
         .unwrap_or_else(Pack::builtin);
-    let world = crate::world::World::load(&first.id);
+    let world = crate::world::World::load(&first.id)?;
     if world.bob_unlocked() {
         entries.push(Entry::new(pack::bob()));
     }
@@ -1170,17 +1438,18 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
                 .map(|entry| entry.pack.clone())
         })
         .collect();
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = unbounded_channel();
     let (commands, game_rx) = mpsc::channel();
-    let appearance = Appearance::load(config.theme);
+    let palette = theme::system_palette(config.theme.key(), None);
     let tray = Tray {
         tx: tx.clone(),
         labels: [catalog.text(16).into(), catalog.text(ID_QUIT).into()],
-        icon: tray_icon(appearance.dark),
+        icon: tray_icon(palette.window.is_dark()),
+        summary: String::new(),
     };
     let tray = match tray
-        .disable_dbus_name(std::env::var_os("FLATPAK_ID").is_some())
         .assume_sni_available(true)
+        .disable_dbus_name(std::env::var_os("FLATPAK_ID").is_some())
         .spawn()
     {
         Ok(handle) => Some(handle),
@@ -1205,99 +1474,184 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
     let game_config = config.clone();
     let game_tx = tx.clone();
     let host = std::thread::spawn(move || {
-        let result = match session {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match session {
             Session::Wayland => {
                 crate::host_wayland::run(game_config, startup, game_rx, fullscreen_rx)
             }
             Session::X11 => crate::host_x11::run(game_config, startup, game_rx),
-        };
+        }))
+        .unwrap_or_else(|_| Err(host_failure()));
         let _ = game_tx.send(Action::HostFinished(result));
     });
     let weather = Weather::new(
         config.weather_location.clone(),
         config.precipitation == PrecipitationMode::Auto,
     );
-    let state = Rc::new(RefCell::new(Desktop {
+
+    let autostart_error =
+        config.autostart && config::apply_autostart(true, &config::autostart_path()).is_err();
+    let backend = shell::backend();
+    let (sender, commands_rx) = unbounded_channel();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|e| Fault::new("MAKO-UI-0011", e.to_string()))?;
+    runtime.spawn(theme::portal::watch(sender.clone()));
+    let font = theme::system_font();
+    let settings = iced::Settings {
+        id: Some("io.github.yrmuq.mako".into()),
+        default_text_size: font.size_px.into(),
+        default_font: iced::Font {
+            family: iced::font::Family::Name(Box::leak(font.family.into_boxed_str())),
+            weight: match font.weight {
+                0..=349 => iced::font::Weight::Light,
+                550.. => iced::font::Weight::Bold,
+                _ => iced::font::Weight::Normal,
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let font = settings.default_font;
+    let font_size = settings.default_text_size;
+    let layer = (backend == Backend::Layer).then(|| layer::start(settings.clone(), sender.clone()));
+
+    let fault = Arc::new(std::sync::Mutex::new(None));
+    if show {
+        let _ = tx.send(Action::Configure(false));
+    }
+    if config.auto_updates {
+        let _ = tx.send(Action::Check);
+    }
+    if std::env::args().any(|a| a == "--window") {
+        let _ = tx.send(Action::Toggle(0, 0, None));
+    }
+    let mut app = Desktop {
         action_tx: tx,
         commands,
-        session,
-        config,
         weather,
-        appearance,
-        catalog,
         entries,
         counts,
         ordinary_counts: None,
         preview_generation: 0,
         tray,
-        tray_icons,
-        next_icon_check: Instant::now() + Duration::from_secs(1),
-        popup: None,
-        popup_transition: None,
-        window: None,
-        focus_lost: Rc::new(Cell::new(false)),
-        shown: Instant::now(),
-        tray_point: (0, 0),
-        pinned: false,
         taps: LogoTaps::default(),
         updating: Status::Idle,
+        removing: None,
         importing: false,
         import_result: None,
         save_at: None,
-        fault: None,
-    }));
-    let timer = slint::Timer::default();
-    let weak = Rc::downgrade(&state);
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(16),
-        move || {
-            if let Some(state) = weak.upgrade() {
-                let mut state = state.borrow_mut();
-                while let Ok(preview) = bob_rx.try_recv() {
-                    state.discover_bob(preview);
-                }
-                while let Ok(lost) = lost_rx.try_recv() {
-                    state.lose_chibi(lost);
-                }
-                while let Ok(action) = rx.try_recv() {
-                    state.handle(action);
-                }
-                if TERMINATING.load(Ordering::Relaxed) {
-                    state.handle(Action::Quit);
-                }
-                state.tick();
-            }
+        fault: fault.clone(),
+        instance,
+        lost_rx,
+        bob_rx,
+        portal_palette: None,
+        backend,
+        ui: Panel {
+            font,
+            font_size,
+            activation: None,
+            panel: None,
+            layout: None,
+            config,
+            scene_unavailable: false,
+            rows: Vec::new(),
+            catalog: Arc::new(catalog),
+            pinned: false,
+            palette,
+            graphics: HashMap::new(),
+            motion: None,
         },
-    );
-    let opened = if show {
-        state.borrow_mut().show_settings(false)
-    } else {
-        Ok(())
+        settings: None,
+        layer,
+        click: None,
+        screens: Vec::new(),
+        input: None,
+        tab: 0,
+        languages,
+        icons_expanded: false,
+        save_error: None,
+        link_error: None,
+        layer_error: None,
+        dialog: None,
+        drag: None,
+        last_blur: None,
+        panel_focused: false,
+        last_toggle: None,
+        autostart_error,
+        parts: crate::about::parts(),
     };
-    let result = opened.and_then(|_| slint::run_event_loop_until_quit());
-    timer.stop();
-    let fault = {
-        let mut state = state.borrow_mut();
-        if state.save_at.is_some() {
-            state.save();
-        }
-        if let Some(tray) = state.tray.take() {
-            tray.shutdown();
-        }
-        state.fault.take()
+    app.refresh_rows();
+    let state = RefCell::new(Some((app, rx, commands_rx)));
+    let boot = move || {
+        let (app, rx, commands_rx) = state.take().expect("single event loop");
+        let actions = Task::run(
+            iced::futures::stream::unfold(rx, |mut rx| async move {
+                rx.recv().await.map(|msg| (msg, rx))
+            }),
+            Message::Act,
+        );
+        let events = Task::run(
+            iced::futures::stream::unfold(commands_rx, |mut rx| async move {
+                rx.recv().await.map(|msg| (msg, rx))
+            }),
+            std::convert::identity,
+        );
+        (app, Task::batch([actions, events]))
     };
-    drop(state);
-    let _ = host.join();
-    if let Some(fault) = fault {
-        return Err(fault);
-    }
-    result.map_err(|error| Fault::new("MAKO-UI-0008", format!("The UI event loop failed: {error}")))
-}
+    let result = iced::daemon(boot, Desktop::update, Desktop::view)
+        .settings(settings)
+        .title(|app: &Desktop, id| {
+            if app.ui.panel == Some(id) {
+                "mako-chibis".to_string()
+            } else {
+                "mako".to_string()
+            }
+        })
+        .subscription(Desktop::subscription)
+        .scale_factor(|app: &Desktop, id| app.ui.scale_factor(id))
+        .theme(|app: &Desktop, id| app.ui.theme(id))
+        .style(|app: &Desktop, t| app.ui.style(t))
+        .run();
 
+    host.join().map_err(|_| host_failure())?;
+    if let Some(e) = fault.lock().unwrap().take() {
+        return Err(e);
+    }
+    result.map_err(|e| Fault::new("MAKO-UI-0008", e.to_string()))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_events_leave_the_pinned_panel_alone_until_its_content_changes() {
+        use Message::*;
+        let settings = Some(Id::unique());
+        let events = [
+            Tab(1),
+            ShowDialog(ChibiDialog::Add),
+            CloseDialog,
+            Tab(3),
+            Input(138, "105".into()),
+            CheckInput,
+            Focus(138, true),
+            Icons,
+            Release,
+            Zoom(110),
+            Columns(4),
+        ];
+        let updates: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, event)| (!event.settings_only(settings, None, false)).then_some(i))
+            .collect();
+        assert_eq!(updates, [9, 10]);
+        assert!(!Release.settings_only(settings, None, true));
+        assert!(!Tab(1).settings_only(settings, Some(126), false));
+        assert!(!CommitInput.settings_only(settings, Some(127), false));
+    }
 
     #[test]
     fn the_tray_icon_uses_the_same_monochrome_silhouette_in_both_themes() {
@@ -1324,24 +1678,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn reversing_the_popup_transition_keeps_its_current_reveal() {
-        let closing = PopupTransition {
-            from: 1.0,
-            closing: true,
-            started: Instant::now(),
-        };
-        let interrupted = closing.reveal(0.8);
-        let reopening = PopupTransition {
-            from: interrupted,
-            closing: false,
-            started: Instant::now(),
-        };
-        assert!((reopening.reveal(0.0) - interrupted).abs() <= f32::EPSILON);
-        assert!(reopening.reveal(0.5) > interrupted);
-        assert_eq!(reopening.reveal(1.0), 1.0);
-        assert_eq!(closing.reveal(1.0), 0.0);
     }
 }

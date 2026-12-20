@@ -129,7 +129,10 @@ impl Weather {
         self.editing = true;
         self.matches.clear();
         self.search_revision += 1;
-        let valid = self.query.trim().chars().count() >= 3;
+        if self.query.trim().is_empty() && self.location.take().is_some() {
+            self.restart_forecast();
+        }
+        let valid = self.query.trim().chars().count() >= 2;
         self.search_status = if valid {
             Status::Searching
         } else {
@@ -150,9 +153,11 @@ impl Weather {
     }
 
     fn reset_search(&mut self) {
-        self.query = self.location.as_ref().map_or_else(String::new, |place| {
-            format!("{}, {}", place.name, place.country)
-        });
+        self.query = self
+            .location
+            .as_ref()
+            .map(Location::label)
+            .unwrap_or_default();
         self.editing = false;
         self.matches.clear();
         self.search_status = Status::Idle;
@@ -441,6 +446,13 @@ mod tests {
         assert_eq!(places.len(), 1);
         assert_eq!(places[0].label(), "Delft, South Holland, The Netherlands");
         assert!(parse_locations("{}", "").unwrap().is_empty());
+        let mut state = Weather::new(Some(places[0].clone()), true);
+        assert_eq!(state.query(), places[0].label());
+        state.edit("Яя".into());
+        assert!(state.search_due.is_some());
+        state.edit(String::new());
+        assert!(state.location.is_none() && state.forecast_due.is_none());
+        assert_eq!(state.kind(), Kind::Dry);
     }
 
     #[test]

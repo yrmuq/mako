@@ -244,14 +244,30 @@ impl Sky {
         self.drag.as_ref().map(|drag| drag.grab.cursor())
     }
 
-    pub fn input_bounds(&self) -> Option<Rect> {
-        let star = self.star.filter(|_| self.falling.is_none())?;
-        Rect::from_xywh(star.x - 16.0, star.y - 16.0, 32.0, 32.0)
+    pub fn input_bounds(&self) -> impl Iterator<Item = Rect> + '_ {
+        self.star
+            .filter(|_| self.falling.is_none())
+            .into_iter()
+            .flat_map(|star| {
+                let top = (star.y - 17.0).floor() as i32;
+                (top..=top + 34).filter_map(move |y| {
+                    let dy = y as f32 + 0.5 - star.y;
+                    let dx = (17.0_f32.powi(2) - dy * dy).sqrt();
+                    if !dx.is_finite() {
+                        return None;
+                    }
+                    let left = (star.x - dx - 0.5).ceil();
+                    let right = (star.x + dx - 0.5).floor() + 1.0;
+                    Rect::from_xywh(left, y as f32, right - left, 1.0)
+                })
+            })
     }
 
     pub fn press(&mut self, point: Point, now: Instant) -> bool {
         let Some(star) = self.star else { return false };
-        if self.falling.is_some() || (star.x - point.x).hypot(star.y - point.y) > 17.0 {
+        if !self.input_bounds().any(|r| {
+            (r.left()..r.right()).contains(&point.x) && (r.top()..r.bottom()).contains(&point.y)
+        }) {
             return false;
         }
         self.drag = Some(StarDrag {
@@ -577,6 +593,16 @@ mod tests {
             monitors: &[(0.0, 500.0), (500.0, 1000.0)],
             raining: false,
         }
+    }
+
+    #[test]
+    fn input_includes_the_edge_and_skips_empty_corners() {
+        let mut sky = Sky {
+            star: Some(Point::from_xy(60., 60.)),
+            ..Sky::default()
+        };
+        assert!(!sky.press(Point::from_xy(45., 45.), Instant::now()));
+        assert!(sky.press(Point::from_xy(76.5, 60.), Instant::now()));
     }
 
     #[test]

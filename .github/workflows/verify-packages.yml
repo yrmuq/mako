@@ -1,0 +1,48 @@
+name: Verify published desktop packages
+run-name: ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to verify
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    uses: yrmuq/.github/.github/workflows/verify-packages.yml@main
+    with:
+      tag: ${{ inputs.tag }}
+      app: Mako
+      app_id: io.github.yrmuq.mako
+  plasma-flatpak:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Plasma, Flatpak and Papirus on the test host
+        run: sh packaging/tests/install-ci-tools.sh dbus-daemon flatpak kwin-wayland plasma-desktop papirus-icon-theme strace
+      - name: Install the published Flatpak
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS -p Mako.flatpakref
+          grep -Fx "$(sha256sum Mako.flatpakref)" SHA256SUMS
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive ./Mako.flatpakref
+      - name: Inspect the Flatpak tray popup and icon lookup in Plasma
+        env:
+          KDE_FULL_SESSION: "true"
+          KDE_SESSION_VERSION: "6"
+          XDG_CURRENT_DESKTOP: KDE
+          XDG_SESSION_TYPE: wayland
+        run: dbus-run-session -- sh packaging/tests/plasma-flatpak.sh

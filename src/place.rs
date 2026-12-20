@@ -5,8 +5,6 @@ use std::io::Write;
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::time::Duration;
 
-use slint::winit_030::winit::{dpi::PhysicalPosition, window::Window};
-use x11rb::{connection::Connection, protocol::xproto::ConnectionExt};
 use zbus::{connection::Builder, Connection as Bus, Proxy};
 
 const SERVICE: &str = "org.kde.KWin";
@@ -18,6 +16,8 @@ pub struct FullscreenOutput {
     pub name: String,
     pub x: i32,
     pub y: i32,
+    pub fullscreen: bool,
+    pub bottom: u32,
 }
 
 struct Placer {
@@ -27,12 +27,11 @@ struct Placer {
 
 #[zbus::interface(name = "io.github.yrmuq.mako.Placer")]
 impl Placer {
-    fn ready(&self) {
-        let _ = self.ready.try_send(());
-    }
-
     fn fullscreen(&self, outputs: &str) {
-        if let Ok(outputs) = serde_json::from_str(outputs) {
+        if let Ok(outputs) = serde_json::from_str::<Vec<FullscreenOutput>>(outputs) {
+            if !outputs.is_empty() {
+                let _ = self.ready.try_send(());
+            }
             let _ = self.fullscreen.send(outputs);
         }
     }
@@ -52,7 +51,6 @@ fn ready_connection(
 pub struct Kwin {
     bus: Bus,
     plugin: String,
-    _script: tempfile::NamedTempFile,
 }
 
 impl Kwin {
@@ -64,12 +62,12 @@ impl Kwin {
         let destination = bus.unique_name().ok_or("missing D-Bus unique name")?;
         let destination = serde_json::to_string(destination.as_str())?;
         let mut builder = tempfile::Builder::new();
-        builder.prefix("mako-tray-").suffix(".js");
+        builder.prefix("mako-workspace-").suffix(".js");
         let mut script = if std::env::var_os("FLATPAK_ID").is_some() {
-            let runtime =
-                std::env::var_os("XDG_RUNTIME_DIR").ok_or("missing XDG runtime directory")?;
-            builder
-                .tempfile_in(std::path::PathBuf::from(runtime).join("app/io.github.yrmuq.mako"))?
+            // Flatpak maps the app cache at the same path on both sides of the sandbox.
+            let cache =
+                std::env::var_os("XDG_CACHE_HOME").ok_or("missing Flatpak cache directory")?;
+            builder.tempfile_in(cache)?
         } else {
             builder.tempfile()?
         };
@@ -93,17 +91,21 @@ impl Kwin {
                 .await
         })?;
         if id < 0 {
-            return Err("KWin rejected the positioning script".into());
+            return Err("KWin rejected the workspace monitor".into());
         }
         let installed = Self {
             bus: bus.clone(),
             plugin,
-            _script: script,
         };
         let path = format!("/Scripting/Script{id}");
         zbus::block_on(async {
             let object = Proxy::new(&bus, SERVICE, path.as_str(), "org.kde.kwin.Script").await?;
-            if object.call::<_, _, ()>("run", &()).await.is_err() {
+            if let Err(error) = object.call::<_, _, ()>("run", &()).await {
+                if !matches!(&error, zbus::Error::MethodError(name, ..)
+                    if name.as_str() == "org.freedesktop.DBus.Error.UnknownObject")
+                {
+                    return Err(error);
+                }
                 Proxy::new(&bus, SERVICE, format!("/{id}"), "org.kde.kwin.Script")
                     .await?
                     .call::<_, _, ()>("run", &())
@@ -113,7 +115,7 @@ impl Kwin {
         })?;
         registered
             .recv_timeout(Duration::from_secs(3))
-            .map_err(|_| "KWin did not initialize the tray positioning script")?;
+            .map_err(|_| "KWin did not initialize the workspace monitor")?;
         Ok(installed)
     }
 }
@@ -130,50 +132,6 @@ impl Drop for Kwin {
             }
         });
     }
-}
-
-fn cursor_position() -> Option<(i32, i32)> {
-    let (conn, screen) = x11rb::connect(None).ok()?;
-    let root = conn.setup().roots.get(screen)?.root;
-    let pointer = conn.query_pointer(root).ok()?.reply().ok()?;
-    Some((i32::from(pointer.root_x), i32::from(pointer.root_y)))
-}
-
-pub fn x11(window: &Window, tray_point: (i32, i32)) {
-    let (x, y) = if tray_point == (0, 0) {
-        cursor_position().unwrap_or(tray_point)
-    } else {
-        tray_point
-    };
-    let Some(monitor) = window
-        .available_monitors()
-        .find(|monitor| {
-            let position = monitor.position();
-            let size = monitor.size();
-            x >= position.x
-                && y >= position.y
-                && x < position.x + size.width as i32
-                && y < position.y + size.height as i32
-        })
-        .or_else(|| window.current_monitor())
-    else {
-        return;
-    };
-    let size = window.outer_size();
-    let origin = monitor.position();
-    let screen = monitor.size();
-    let left = origin.x + 4;
-    let right = (origin.x + screen.width as i32 - size.width as i32 - 4).max(left);
-    let top = origin.y + 4;
-    let bottom = (origin.y + screen.height as i32 - size.height as i32 - 4).max(top);
-    let edge_padding = 22;
-    let y = if y > origin.y + screen.height as i32 / 2 {
-        y - size.height as i32 - edge_padding
-    } else {
-        y + edge_padding
-    };
-    let x = (x - size.width as i32 / 2).clamp(left, right);
-    window.set_outer_position(PhysicalPosition::new(x, y.clamp(top, bottom)));
 }
 
 #[cfg(test)]
@@ -200,9 +158,8 @@ mod tests {
                 )
                 .await
                 .unwrap();
-                proxy.call::<_, _, ()>("Ready", &()).await.unwrap();
                 proxy
-                    .call::<_, _, ()>("Fullscreen", &("[{\"name\":\"DP-1\",\"x\":1920,\"y\":0}]",))
+                    .call::<_, _, ()>("Fullscreen", &("[{\"name\":\"DP-1\",\"x\":1920,\"y\":0,\"fullscreen\":true,\"bottom\":46}]",))
                     .await
                     .unwrap();
             });
@@ -213,7 +170,9 @@ mod tests {
             [FullscreenOutput {
                 name: "DP-1".into(),
                 x: 1920,
-                y: 0
+                y: 0,
+                fullscreen: true,
+                bottom: 46,
             }]
         );
         caller.join().unwrap();

@@ -3,6 +3,8 @@
 
 use std::env;
 use std::fs;
+use std::io::{self, Write};
+use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 
 use crate::sim::SPRITE_H;
@@ -12,11 +14,8 @@ use crate::Fault;
 const MIN_SCALE: f32 = 0.2;
 const MAX_SCALE: f32 = 2.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LanguagePref {
-    System,
-    En,
-    Ru,
+pub fn panel_scale(value: u32) -> u32 {
+    (value.clamp(75, 150) + 2) / 5 * 5
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +69,20 @@ impl PrecipitationMode {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    pub autostart: bool,
+    pub tray_animations: bool,
+    pub auto_updates: bool,
+    pub tiles: bool,
+    pub lock_window_size: bool,
+    pub settings_width: u32,
+    pub settings_height: u32,
+    pub logo_size: u32,
+    pub panel_position: u32,
+    pub panel_scale: u32,
+    pub tile_columns: u32,
     pub preview_date: Option<crate::season::Date>,
-    pub language: LanguagePref,
+    pub language: String,
+    pub dev_tab: bool,
     pub theme: ThemePref,
     pub input_mode: InputMode,
     pub precipitation: PrecipitationMode,
@@ -88,8 +99,20 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            autostart: true,
+            tray_animations: true,
+            auto_updates: false,
+            tiles: true,
+            lock_window_size: true,
+            settings_width: 600,
+            settings_height: 650,
+            logo_size: 100,
+            panel_position: 0,
+            panel_scale: 100,
+            tile_columns: 3,
             preview_date: None,
-            language: LanguagePref::System,
+            language: "system".into(),
+            dev_tab: false,
             theme: ThemePref::System,
             input_mode: InputMode::Main,
             precipitation: PrecipitationMode::On,
@@ -106,11 +129,15 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn load() -> Self {
-        let Ok(text) = fs::read_to_string(path()) else {
-            return Self::default();
-        };
-        Self::from_config(&text)
+    pub fn load() -> Result<Self, Fault> {
+        match fs::read_to_string(path()) {
+            Ok(text) => Ok(Self::from_config(&text)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(Fault::new(
+                "MAKO-CFG-0005",
+                format!("Could not read preferences: {e}"),
+            )),
+        }
     }
 
     fn from_config(text: &str) -> Self {
@@ -124,12 +151,47 @@ impl Settings {
             let raw = value.trim();
             let value = raw.trim_matches('"');
             match key.trim() {
-                "language" => {
-                    settings.language = match value {
-                        "en" => LanguagePref::En,
-                        "ru" => LanguagePref::Ru,
-                        _ => LanguagePref::System,
-                    }
+                "autostart" => settings.autostart = value.parse().unwrap_or(settings.autostart),
+                "tray_animations" => {
+                    settings.tray_animations = value.parse().unwrap_or(settings.tray_animations)
+                }
+                "auto_updates" => {
+                    settings.auto_updates = value.parse().unwrap_or(settings.auto_updates)
+                }
+                "tiles" => settings.tiles = value.parse().unwrap_or(settings.tiles),
+                "lock_window_size" => {
+                    settings.lock_window_size = value.parse().unwrap_or(settings.lock_window_size)
+                }
+                "settings_width" => {
+                    settings.settings_width = value
+                        .parse()
+                        .unwrap_or(settings.settings_width)
+                        .clamp(360, 2200)
+                }
+                "settings_height" => {
+                    settings.settings_height = value
+                        .parse()
+                        .unwrap_or(settings.settings_height)
+                        .clamp(240, 1800)
+                }
+                "logo_size" => {
+                    settings.logo_size = value.parse().unwrap_or(settings.logo_size).clamp(32, 256)
+                }
+                "panel_position" => {
+                    settings.panel_position =
+                        value.parse().unwrap_or(settings.panel_position).clamp(0, 8)
+                }
+                "panel_scale" => {
+                    settings.panel_scale =
+                        panel_scale(value.parse().unwrap_or(settings.panel_scale))
+                }
+                "tile_columns" => {
+                    settings.tile_columns =
+                        value.parse().unwrap_or(settings.tile_columns).clamp(3, 6)
+                }
+                "dev_tab" => settings.dev_tab = value.parse().unwrap_or(false),
+                "language" if crate::i18n::valid_code(value) => {
+                    settings.language = value.to_ascii_lowercase().replace('_', "-");
                 }
                 "theme" => {
                     settings.theme = match value {
@@ -205,12 +267,9 @@ impl Settings {
         let weather_location =
             serde_json::to_string(&weather_location).expect("quoted config string");
         let body = format!(
-            "language = \"{}\"\ntheme = \"{}\"\ninput_mode = \"{}\"\nchibi = \"{}\"\nscale = \"{}\"\nwidth = {}\nheight = {}\nfavorites = \"{}\"\nprecipitation = \"{}\"\nweather_location = {}\nsnow_size = {}\nsnow_speed = {}\n",
-            match self.language {
-                LanguagePref::System => "system",
-                LanguagePref::En => "en",
-                LanguagePref::Ru => "ru",
-            },
+            "language = \"{}\"\ndev_tab = {}\ntheme = \"{}\"\ninput_mode = \"{}\"\nchibi = \"{}\"\nscale = \"{}\"\nwidth = {}\nheight = {}\nfavorites = \"{}\"\nprecipitation = \"{}\"\nweather_location = {}\nsnow_size = {}\nsnow_speed = {}\nautostart = {}\ntray_animations = {}\nauto_updates = {}\ntiles = {}\nlock_window_size = {}\nsettings_width = {}\nsettings_height = {}\nlogo_size = {}\npanel_position = {}\npanel_scale = {}\ntile_columns = {}\n",
+            self.language,
+            self.dev_tab,
             match self.theme {
                 ThemePref::System => "system",
                 ThemePref::Light => "light",
@@ -230,28 +289,36 @@ impl Settings {
             weather_location,
             self.snow_size,
             self.snow_speed,
+            self.autostart,
+            self.tray_animations,
+            self.auto_updates,
+            self.tiles,
+            self.lock_window_size,
+            self.settings_width,
+            self.settings_height,
+            self.logo_size,
+            self.panel_position,
+            self.panel_scale,
+            self.tile_columns,
         );
-        let temporary = path.with_extension("toml.part");
-        fs::write(&temporary, body).map_err(|error| {
+        let temporary = (|| -> io::Result<_> {
+            let mut file = tempfile::NamedTempFile::new_in(parent)?;
+            file.write_all(body.as_bytes())?;
+            file.as_file().sync_all()?;
+            Ok(file)
+        })()
+        .map_err(|error| {
             Fault::new(
                 "MAKO-CFG-0003",
                 format!("Could not write the config file: {error}"),
             )
         })?;
-        fs::rename(&temporary, &path).map_err(|error| {
+        temporary.persist(&path).map(|_| ()).map_err(|error| {
             Fault::new(
                 "MAKO-CFG-0004",
                 format!("Could not replace the config file: {error}"),
             )
         })
-    }
-
-    pub fn code(&self) -> String {
-        match self.language {
-            LanguagePref::System => crate::i18n::system_code().to_string(),
-            LanguagePref::En => "en".to_string(),
-            LanguagePref::Ru => "ru".to_string(),
-        }
     }
 
     pub fn pet_scale(&self) -> f32 {
@@ -314,6 +381,50 @@ pub(crate) fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&
     None
 }
 
+pub fn instance() -> Result<Option<UnixDatagram>, Fault> {
+    let home = config_home().join("mako");
+    activate(&home).map_err(|error| {
+        Fault::new(
+            "MAKO-CFG-0006",
+            format!("Could not register the settings window: {error}"),
+        )
+    })
+}
+
+fn activate(home: &std::path::Path) -> io::Result<Option<UnixDatagram>> {
+    use std::os::{
+        linux::net::SocketAddrExt,
+        unix::{fs::MetadataExt, net::SocketAddr},
+    };
+    fs::create_dir_all(home)?;
+    let dir = fs::metadata(home)?;
+    let name = format!("mako-{}-{}", dir.dev(), dir.ino());
+    let addr = SocketAddr::from_abstract_name(name.as_bytes())?;
+    match UnixDatagram::bind_addr(&addr) {
+        Ok(socket) => {
+            socket.set_nonblocking(true)?;
+            Ok(Some(socket))
+        }
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            let sender = UnixDatagram::unbound()?;
+            sender.set_nonblocking(true)?;
+            sender.send_to_addr(b"settings", &addr)?;
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[test]
+fn second_launch_requests_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = activate(dir.path()).unwrap().unwrap();
+    assert!(activate(dir.path()).unwrap().is_none());
+    let mut buf = [0; 8];
+    socket.recv(&mut buf).unwrap();
+    assert_eq!(&buf, b"settings");
+}
+
 fn path() -> PathBuf {
     config_home().join("mako").join("config.toml")
 }
@@ -345,18 +456,39 @@ pub(crate) fn desktop_config_home() -> PathBuf {
 
 /// Height of the bottom Plasma panel, so the pet stands on its top edge.
 /// Zero when there is no bottom panel. X11 already uses the work area.
-pub fn bottom_panel() -> f32 {
+pub fn bottom_panel(output: Option<&str>, multiple: bool) -> f32 {
     let dir = desktop_config_home();
     let applets =
         fs::read_to_string(dir.join("plasma-org.kde.plasma.desktop-appletsrc")).unwrap_or_default();
     let shell = fs::read_to_string(dir.join("plasmashellrc")).unwrap_or_default();
-    panel_inset(&applets, &shell)
+    let index = if multiple {
+        let Some(name) = output else {
+            return 0.0;
+        };
+        let Some(index) = (0..64)
+            .find(|i| group_value(&shell, "[ScreenConnectors]", &i.to_string()) == Some(name))
+        else {
+            return 0.0;
+        };
+        Some(index)
+    } else {
+        None
+    };
+    panel_inset(&applets, &shell, index)
 }
 
-pub fn panel_inset(applets: &str, shell: &str) -> f32 {
+fn panel_inset(applets: &str, shell: &str, screen: Option<i32>) -> f32 {
     let mut tallest = 0.0_f32;
     let mut found = false;
     for id in bottom_panel_ids(applets) {
+        if let Some(screen) = screen {
+            let last = group_value(applets, &format!("[Containments][{id}]"), "lastScreen")
+                .and_then(|v| v.parse::<i32>().ok())
+                .unwrap_or(0);
+            if last.max(0) != screen {
+                continue;
+            }
+        }
         found = true;
         let header = format!("[PlasmaViews][Panel {id}][Defaults]");
         let thickness = group_value(shell, &header, "thickness")
@@ -499,7 +631,104 @@ thickness=52
 [PlasmaViews][Panel 2][Defaults]
 thickness=80
 ";
-        assert_eq!(panel_inset(applets, shell), 52.0);
-        assert_eq!(panel_inset("", ""), 0.0);
+        assert_eq!(panel_inset(applets, shell, None), 52.0);
+        assert_eq!(panel_inset("", "", None), 0.0);
+        assert_eq!(panel_inset(applets, shell, Some(1)), 0.0);
+        assert_eq!(panel_inset(applets, shell, Some(0)), 52.0);
+    }
+}
+
+pub fn autostart_path() -> PathBuf {
+    desktop_config_home().join("autostart/io.github.yrmuq.mako.desktop")
+}
+
+fn launch_command() -> std::io::Result<String> {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return Ok("flatpak run io.github.yrmuq.mako".into());
+    }
+    let exe = match std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()?,
+    };
+    let path = exe
+        .to_str()
+        .filter(|s| !s.contains(['\n', '\r']))
+        .ok_or_else(|| std::io::Error::other("Invalid executable path"))?;
+    let mut quoted = String::new();
+    for ch in path.chars() {
+        match ch {
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                quoted.push_str(r"\\");
+                quoted.push(ch);
+            }
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(ch),
+        }
+    }
+    Ok(format!("\"{quoted}\""))
+}
+
+pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result<()> {
+    if !enabled {
+        return match fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+    }
+    let command = launch_command()?;
+    let entry = format!("[Desktop Entry]\nType=Application\nName=mako\nExec={command}\nIcon=io.github.yrmuq.mako\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n");
+    if fs::read_to_string(path).is_ok_and(|s| s == entry) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, entry)
+}
+
+pub fn home() -> PathBuf {
+    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+impl ThemePref {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::System => "system",
+        }
+    }
+}
+#[cfg(test)]
+mod tray_tests {
+    use super::*;
+    #[test]
+    fn panel_size_and_window_defaults_match_the_other_desktops() {
+        let c = Settings::default();
+        assert_eq!(
+            (c.settings_width, c.settings_height, c.logo_size),
+            (600, 650, 100)
+        );
+        assert!(c.lock_window_size && c.tiles && !c.dev_tab);
+        assert_eq!(
+            [50, 76, 78, 102, 103, 200].map(panel_scale),
+            [75, 75, 80, 100, 105, 150]
+        );
+        let c = Settings::from_config("language = \"pt_BR\"\ndev_tab = true\ntiles = true\nlock_window_size = false\nlogo_size = 96\npanel_scale = 52");
+        assert_eq!(c.language, "pt-br");
+        assert!(c.dev_tab && c.tiles && !c.lock_window_size);
+        assert_eq!((c.logo_size, c.panel_scale), (96, 75));
+    }
+
+    #[test]
+    fn legacy_settings_keep_the_roster_and_get_tray_defaults() {
+        let c = Settings::from_config("language = \"ru\"\nfavorites = \"\"\nwidth = 110");
+        assert_eq!(c.language, "ru");
+        assert!(c.favorites.is_empty());
+        assert_eq!(c.width, 110);
+        assert!(c.autostart && c.tray_animations && !c.auto_updates);
+        let c=Settings::from_config("tile_columns = 0\npanel_scale = 300\nautostart = false\ntray_animations = false\nauto_updates = true");
+        assert_eq!((c.tile_columns, c.panel_scale), (3, 150));
+        assert!(!c.autostart && !c.tray_animations && c.auto_updates);
     }
 }

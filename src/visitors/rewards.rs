@@ -69,6 +69,10 @@ pub struct Rewards {
 }
 
 impl Rewards {
+    pub fn moving(&self) -> bool {
+        !self.bombs.is_empty() || !self.throws.is_empty() || !self.coal.is_empty()
+    }
+
     pub fn bomb(&mut self, at: Point) {
         self.bombs.push(Bomb { at, fuse: FUSE });
     }

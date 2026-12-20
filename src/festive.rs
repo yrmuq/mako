@@ -252,6 +252,12 @@ impl Festive {
         self.tree_at
     }
 
+    pub fn moving(&self) -> bool {
+        matches!(self.motion, Motion::Held { .. } | Motion::Falling(_))
+            || self.flight.is_some()
+            || !self.particles.is_empty()
+    }
+
     pub fn sync_mount(&mut self, base: Option<Point>, floor: f32) {
         self.motion
             .sync_mount(base.map(|at| (floor - at.y).max(0.0)));
@@ -423,10 +429,7 @@ impl Festive {
             .map(|tree| Point::from_xy(tree.position * width as f32, floor - self.motion.lift()));
         self.advance_job(pets, world, &info, dt);
         self.choose_in -= dt;
-        if self.job.is_none()
-            && self.choose_in <= 0.0
-            && matches!(self.motion, Motion::Grounded | Motion::Mounted(_))
-        {
+        if self.job.is_none() && self.choose_in <= 0.0 && matches!(self.motion, Motion::Grounded) {
             let urgent = holiday && world.tree().is_none_or(|tree| !tree.gifts_started);
             self.choose_in = if urgent {
                 0.6
@@ -619,7 +622,7 @@ impl Festive {
             app.pet.start(Activity::Idle);
             return;
         }
-        let spent = info.elapsed.max(0.0).min(work.remaining);
+        let spent = dt.min(work.remaining);
         if matches!(work.job, Job::Water) {
             if !holiday {
                 let tree = world.tree_mut().as_mut().unwrap();

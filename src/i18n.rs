@@ -23,23 +23,27 @@ struct Entry {
 
 #[derive(Clone, Debug)]
 pub struct Catalog {
+    pub code: String,
     entries: HashMap<u32, Entry>,
 }
 
 impl Catalog {
-    pub fn load(code: &str) -> Self {
+    pub fn load(languages: &[Language], choice: &str) -> Self {
+        let selected = match choice {
+            "system" => ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
+                .into_iter()
+                .filter_map(|key| env::var(key).ok())
+                .find_map(|value| match_locale(languages, &value)),
+            _ => languages.iter().find(|lang| lang.code == choice),
+        };
         let english = parse(ENGLISH);
-        let selected = read_external(code)
-            .as_deref()
-            .map(parse)
-            .unwrap_or_else(|| {
-                if code == "ru" {
-                    parse(RUSSIAN)
-                } else {
-                    english.clone()
-                }
-            });
-        merge(english, selected)
+        if let Some(selected) = selected {
+            let mut catalog = merge(english, parse(&selected.data));
+            catalog.code.clone_from(&selected.code);
+            catalog
+        } else {
+            english
+        }
     }
 
     pub fn text(&self, id: u32) -> &str {
@@ -50,8 +54,18 @@ impl Catalog {
             .unwrap_or("")
     }
 
+    pub fn by_original<'a>(&'a self, original: &'a str) -> &'a str {
+        self.entries
+            .values()
+            .find(|entry| entry.english == original)
+            .map_or(original, |entry| entry.text.as_str())
+    }
+
     pub fn fault(&self, error: &crate::Fault) -> String {
         let id = match error.code {
+            "MAKO-CFG-0001" | "MAKO-CFG-0002" | "MAKO-CFG-0003" | "MAKO-CFG-0004" => 163,
+            "MAKO-UI-0005" => 164,
+            "MAKO-UI-0002" => 165,
             "MAKO-IMPORT-0001" => 83,
             "MAKO-IMPORT-0002" => 84,
             "MAKO-IMPORT-0003" => 85,
@@ -78,30 +92,123 @@ impl Catalog {
             "MAKO-WEATHER-0004" => 106,
             "MAKO-WEATHER-0005" => 107,
             "MAKO-WEATHER-0006" => 108,
+            "MAKO-WORLD-0002" => 109,
+            "MAKO-PACK-0012" => 110,
+            "MAKO-UI-0009" => 111,
             _ => return error.to_string(),
         };
         format!("{} · {}", error.code, self.text(id))
     }
 }
 
-pub fn system_code() -> &'static str {
-    for key in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
-        let Ok(value) = env::var(key) else {
+pub struct Language {
+    pub code: String,
+    pub label: String,
+    data: String,
+}
+
+pub fn valid_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= 35
+        && code
+            .split(['-', '_'])
+            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+
+fn match_locale<'a>(languages: &'a [Language], value: &str) -> Option<&'a Language> {
+    value.split([':', ';']).find_map(|piece| {
+        let name = piece
+            .trim()
+            .split(['.', '@'])
+            .next()?
+            .to_ascii_lowercase()
+            .replace('_', "-");
+        let name = match name.as_str() {
+            "c" | "posix" => "en",
+            other => other,
+        };
+        let base = name.split('-').next()?;
+        languages
+            .iter()
+            .find(|l| l.code == name)
+            .or_else(|| languages.iter().find(|l| l.code == base))
+            .or_else(|| {
+                languages
+                    .iter()
+                    .find(|l| l.code.split('-').next() == Some(base))
+            })
+    })
+}
+
+pub fn languages() -> Vec<Language> {
+    discover(language_dirs())
+}
+
+fn discover(directories: Vec<PathBuf>) -> Vec<Language> {
+    let mut found = Vec::new();
+    for dir in directories {
+        let Ok(root) = dir.canonicalize() else {
             continue;
         };
-        for piece in value.split([':', ';']) {
-            let token = piece.trim();
-            if token.is_empty() || token == "C" || token == "POSIX" {
+        let Ok(files) = fs::read_dir(&root) else {
+            continue;
+        };
+        let mut paths: Vec<_> = files
+            .flatten()
+            .map(|f| f.path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "ini"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let Ok(file) = path.canonicalize() else {
+                continue;
+            };
+            if !file.starts_with(&root) || !file.is_file() {
                 continue;
             }
-            let lang = token.split(['_', '.', '@']).next().unwrap_or("");
-            if lang.eq_ignore_ascii_case("ru") {
-                return "ru";
+            if let Ok(data) = fs::read_to_string(file) {
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default();
+                add_language(&mut found, data, stem);
             }
-            return "en";
         }
     }
-    "en"
+    add_language(&mut found, ENGLISH.into(), "English");
+    add_language(&mut found, RUSSIAN.into(), "Russian");
+    found.sort_by(|a, b| (a.code != "en", &a.label).cmp(&(b.code != "en", &b.label)));
+    found
+}
+
+fn add_language(languages: &mut Vec<Language>, data: String, stem: &str) {
+    let field = |key| {
+        data.trim_start_matches('\u{feff}')
+            .lines()
+            .find_map(|line| {
+                let (k, v) = line.trim().strip_prefix(';')?.split_once('=')?;
+                (key == k.trim() && !v.trim().is_empty()).then_some(v.trim())
+            })
+    };
+    let fallback = match stem {
+        "English" => "en",
+        "Russian" => "ru",
+        _ => stem,
+    };
+    let code = field("code")
+        .unwrap_or(fallback)
+        .to_ascii_lowercase()
+        .replace('_', "-");
+    if code == "system" || !valid_code(&code) || languages.iter().any(|l| l.code == code) {
+        return;
+    }
+    let label = match code.as_str() {
+        "ru" => "Русский",
+        "en" => "English",
+        _ => field("name").unwrap_or(stem),
+    }
+    .to_owned();
+    languages.push(Language { code, label, data });
 }
 
 fn merge(english: Catalog, selected: Catalog) -> Catalog {
@@ -121,7 +228,10 @@ fn merge(english: Catalog, selected: Catalog) -> Catalog {
             (id, entry)
         })
         .collect();
-    Catalog { entries }
+    Catalog {
+        entries,
+        code: "en".into(),
+    }
 }
 
 fn placeholders_differ(english: &str, translated: &str) -> bool {
@@ -145,24 +255,6 @@ fn placeholders_differ(english: &str, translated: &str) -> bool {
     names(english) != names(translated)
 }
 
-fn read_external(code: &str) -> Option<String> {
-    let name = if code == "ru" {
-        "Russian.ini"
-    } else {
-        "English.ini"
-    };
-    for directory in language_dirs() {
-        let path = directory.join(name);
-        if !path.starts_with(&directory) {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&path) {
-            return Some(text);
-        }
-    }
-    None
-}
-
 fn language_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(value) = env::var_os("MAKO_LANGUAGES") {
@@ -171,12 +263,12 @@ fn language_dirs() -> Vec<PathBuf> {
             dirs.push(path);
         }
     }
-    dirs.push(PathBuf::from("/usr/share/mako/languages"));
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
             dirs.push(dir.join("../share/mako/languages"));
         }
     }
+    dirs.push(PathBuf::from("/usr/share/mako/languages"));
     dirs
 }
 
@@ -205,12 +297,25 @@ fn parse(text: &str) -> Catalog {
             },
         );
     }
-    Catalog { entries }
+    Catalog {
+        entries,
+        code: "en".into(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn about_table_has_a_translation_for_each_integration() {
+        let catalog = merge(parse(ENGLISH), parse(RUSSIAN));
+        let parts = crate::about::parts();
+        assert!(!parts.is_empty());
+        for part in parts {
+            assert_ne!(catalog.by_original(&part.detail), part.detail);
+        }
+    }
 
     #[test]
     fn russian_catalog_translates_quit() {
@@ -245,10 +350,27 @@ mod tests {
     }
 
     #[test]
-    fn detects_russian_locale_form() {
-        // The function reads the process environment. The assertion documents the
-        // token rule used by `system_code` without changing the test process locale.
-        let token = "ru_RU.UTF-8".split(['_', '.', '@']).next().unwrap();
-        assert_eq!(token, "ru");
+    fn installed_languages_match_locale_and_reject_external_links() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("languages");
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("Deutsch.ini"),
+            "\u{feff}; code = de\n; name = Deutsch\n9 = Quit = Beenden\n",
+        )
+        .unwrap();
+        let outside = home.path().join("outside.ini");
+        fs::write(&outside, "; code = fr\n9 = Quit = Quitter").unwrap();
+        std::os::unix::fs::symlink(outside, dir.join("French.ini")).unwrap();
+        let langs = discover(vec![dir]);
+        assert_eq!(langs.len(), 3);
+        assert_eq!(match_locale(&langs, "fr:ru_RU.UTF-8").unwrap().code, "ru");
+        assert_eq!(match_locale(&langs, "de_DE:ru").unwrap().label, "Deutsch");
+        assert_eq!(match_locale(&langs, "en:ru").unwrap().code, "en");
+        assert!(match_locale(&langs, "fr").is_none());
+        let selected = Catalog::load(&langs, "de");
+        assert_eq!(selected.text(9), "Beenden");
+        assert_eq!(selected.text(2), "Language");
+        assert!(!valid_code("../secret"));
     }
 }

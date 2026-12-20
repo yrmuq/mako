@@ -101,6 +101,14 @@ const RIBBONS: [[u8; 4]; 4] = [
 ];
 
 impl Gifts {
+    pub fn moving(&self) -> bool {
+        !self.confetti.is_empty()
+            || self.rewards.moving()
+            || std::iter::once(&self.bag_motion)
+                .chain(&self.motion)
+                .any(|m| matches!(m, Motion::Held { .. } | Motion::Air { .. }))
+    }
+
     pub fn grabbed_at(&self) -> Option<Point> {
         match &self.bag_motion {
             Motion::Held { grab, .. } => Some(grab.cursor()),
@@ -149,24 +157,23 @@ impl Gifts {
         width: u32,
         floor: f32,
     ) -> bool {
-        let width = width as f32;
+        self.art.update(self.art.scale.max(1));
         let winter = world.winter();
-        let Some(slot) = winter
-            .santa_gifts
-            .iter()
-            .enumerate()
-            .rposition(|(slot, gift)| {
-                let lift = self.motion.get(slot).map_or(0.0, Motion::lift);
-                contains(
-                    bounds(gift.position * width, floor - lift, 33.0, 33.0),
-                    point,
-                )
+        let hit = self
+            .items(world, width, floor)
+            .filter(|(_, (x, y, image))| {
+                image
+                    .hit_rows(*x, *y, self.art.scale)
+                    .any(|rect| contains(rect, point))
             })
-        else {
+            .map(|(slot, _)| slot)
+            .last();
+        let width = width as f32;
+        let Some(Some(slot)) = hit else {
             if let Some(x) = winter.santa_bag {
                 let lift = self.bag_motion.lift();
                 let base = Point::from_xy(x * width, floor - lift);
-                if contains(bounds(base.x, base.y, 49.0, 47.0), point) {
+                if hit == Some(None) {
                     self.bag_motion = Motion::Held {
                         grab: Grab::new(point, base, now),
                         lift,
@@ -453,30 +460,16 @@ impl Gifts {
         width: u32,
         floor: f32,
     ) -> impl Iterator<Item = Rect> + 'a {
-        let width = width as f32;
-        let winter = world.winter();
-        winter
-            .santa_bag
-            .into_iter()
-            .map(move |x| bounds(x * width, floor - self.bag_motion.lift(), 49.0, 47.0))
-            .chain(
-                winter
-                    .santa_gifts
-                    .iter()
-                    .enumerate()
-                    .map(move |(slot, gift)| {
-                        let lift = self.motion.get(slot).map_or(0.0, Motion::lift);
-                        bounds(gift.position * width, floor - lift, 33.0, 33.0)
-                    }),
-            )
+        self.items(world, width, floor)
+            .flat_map(move |(_, (x, y, image))| image.hit_rows(x, y, self.art.scale))
     }
 
-    pub fn images<'a>(
+    fn items<'a>(
         &'a self,
         world: &'a World,
         width: u32,
         floor: f32,
-    ) -> impl Iterator<Item = (i32, i32, &'a OverlayImage)> + Clone {
+    ) -> impl Iterator<Item = (Option<usize>, (i32, i32, &'a OverlayImage))> + Clone {
         let width = width as f32;
         let scale = self.art.scale as f32;
         let winter = world.winter();
@@ -490,25 +483,38 @@ impl Gifts {
                     scale,
                 )
             });
-        bag.into_iter()
-            .chain(
-                winter
-                    .santa_gifts
-                    .iter()
-                    .enumerate()
-                    .filter_map(move |(slot, gift)| {
-                        let image = self.art.boxes.get(
-                            usize::from(gift.box_color) * RIBBONS.len()
-                                + usize::from(gift.ribbon_color),
-                        )?;
-                        let lift = self.motion.get(slot).map_or(0.0, Motion::lift);
-                        Some(image_at(
+        bag.into_iter().map(|image| (None, image)).chain(
+            winter
+                .santa_gifts
+                .iter()
+                .enumerate()
+                .filter_map(move |(slot, gift)| {
+                    let image = self.art.boxes.get(
+                        usize::from(gift.box_color) * RIBBONS.len()
+                            + usize::from(gift.ribbon_color),
+                    )?;
+                    let lift = self.motion.get(slot).map_or(0.0, Motion::lift);
+                    Some((
+                        Some(slot),
+                        image_at(
                             Point::from_xy(gift.position * width, floor - lift),
                             image,
                             scale,
-                        ))
-                    }),
-            )
+                        ),
+                    ))
+                }),
+        )
+    }
+
+    pub fn images<'a>(
+        &'a self,
+        world: &'a World,
+        width: u32,
+        floor: f32,
+    ) -> impl Iterator<Item = (i32, i32, &'a OverlayImage)> + Clone {
+        let scale = self.art.scale as f32;
+        self.items(world, width, floor)
+            .map(|(_, image)| image)
             .chain(self.confetti.iter().filter_map(move |spark| {
                 Some(image_at(
                     spark.at,
@@ -572,10 +578,6 @@ fn stop(pets: &mut [Instance], id: u64, activity: Activity) {
     {
         pet.app.pet.start(Activity::Idle);
     }
-}
-
-fn bounds(x: f32, floor: f32, width: f32, height: f32) -> Rect {
-    Rect::from_xywh(x - width * 0.5, floor - height, width, height).unwrap()
 }
 
 fn contains(rect: Rect, point: Point) -> bool {

@@ -1,4 +1,9 @@
 /target
+/cargo
+/vendor
+/flatpak-build
+/flatpak-repo
+/.flatpak-builder
 /dist
 /packaging/appimage/build
 **/*.rs.bk

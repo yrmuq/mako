@@ -58,6 +58,13 @@ pub struct Combat {
 }
 
 impl Combat {
+    pub fn moving(&self) -> bool {
+        !self.fights.is_empty()
+            || !self.volleys.is_empty()
+            || !self.bolts.is_empty()
+            || !self.impacts.is_empty()
+    }
+
     pub fn tick(&mut self, pets: &mut [Instance], floor: f32, width: u32, scale: u32, dt: f32) {
         if width == 0 {
             return;

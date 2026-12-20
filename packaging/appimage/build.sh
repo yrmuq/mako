@@ -1,31 +1,20 @@
 #!/bin/sh
 # Copyright (C) 2026 yrmuq.
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: GPL-3.0-or-later
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
 PACK="$ROOT/packaging/appimage"
-. "$PACK/host-libraries.sh"
 APPDIR="$PACK/build/AppDir"
-CACHE="$PACK/build/cache"
 DIST="$ROOT/dist"
-mkdir -p "$CACHE" "$DIST"
+mkdir -p "$DIST"
 
+test -r shared-ci/desktop/excluded-library.sh || { echo "Missing shared desktop CI scripts" >&2; exit 1; }
 ARCH=$(uname -m)
 case "$ARCH" in
     x86_64) ;;
-    *) echo "MAKO-CI-0042: Unsupported AppImage architecture: $ARCH" >&2; exit 1 ;;
+    *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
-TOOL="$CACHE/appimagetool-x86_64.AppImage"
-TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-TOOL_SHA="e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03"
-if [ ! -s "$TOOL" ] || ! echo "$TOOL_SHA  $TOOL" | sha256sum -c - >/dev/null 2>&1; then
-    curl -fL --retry 3 -o "$TOOL.part" "$TOOL_URL"
-    echo "$TOOL_SHA  $TOOL.part" | sha256sum -c -
-    mv "$TOOL.part" "$TOOL"
-fi
-chmod +x "$TOOL"
-
 cd "$ROOT"
 cargo build --locked --release
 BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/mako"
@@ -35,39 +24,37 @@ rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" \
     "$APPDIR/usr/share/applications" \
     "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
-    "$APPDIR/usr/share/mako/languages" \
     "$APPDIR/usr/share/doc/mako"
 cp "$BIN" "$APPDIR/usr/bin/mako"
+mkdir -p "$APPDIR/usr/share/mako/languages"
 cp "$ROOT"/languages/*.ini "$APPDIR/usr/share/mako/languages/"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/README.md" "$PACK/BUNDLED.txt" \
+    "$ROOT/ui/icons/COPYING" \
     "$APPDIR/usr/share/doc/mako/"
-cp "$ROOT/ui/icons/COPYING" "$APPDIR/usr/share/doc/mako/Breeze-LICENSE.txt"
+mkdir -p "$APPDIR/usr/share/doc/mako/assets"
+cp "$ROOT/resources/icon.svg" "$ROOT/assets/logo.webp" "$ROOT/assets/screenshot.webp" "$APPDIR/usr/share/doc/mako/assets/"
 
-# Keep graphics drivers and the font stack paired with the host desktop.
+# Graphics and display transports stay on the host with its GPU driver.
 ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do
     [ -f "$lib" ] || continue
     base=$(basename "$lib")
-    if host_library "$base"; then continue; fi
+    if sh shared-ci/desktop/excluded-library.sh "$base"; then continue; fi
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 done
-
-# Winit loads X11 toolkit extensions at runtime, outside the binary's ldd inventory.
-for library in libxkbcommon-x11.so.0 libxcb-xkb.so.1 libXcursor.so.1 libXfixes.so.3 libXi.so.6 libXrender.so.1; do
-    if [ -n "${MAKO_X11_BUNDLE:-}" ]; then
-        source="$MAKO_X11_BUNDLE/lib/x86_64-linux-gnu/$library"
-    else
-        source="$(ldconfig -p | awk -v name="$library" '$1 == name && /x86-64/ { print $NF; exit }')"
-    fi
-    if [ ! -f "$source" ]; then
-        echo "MAKO-CI-0034: Missing X11 packaging library $library" >&2
+# The X11 backend loads its X11 keyboard support at runtime, so ldd does not see it.
+for soname in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+    lib=$(ldconfig -p | awk -v name="$soname" '$1 == name && $0 ~ /x86-64/ {print $NF; exit}')
+    if [ ! -f "$lib" ]; then
+        printf 'Missing AppImage library: %s\n' "$soname" >&2
         exit 1
     fi
-    cp -L "$source" "$APPDIR/usr/lib/$library"
+    cp -L "$lib" "$APPDIR/usr/lib/$soname"
 done
-for package in libxkbcommon-x11-0 libxcb-xkb1 libxcursor1 libxfixes3 libxi6 libxrender1; do
-    copyright="${MAKO_X11_BUNDLE:-/usr}/share/doc/$package/copyright"
-    if [ -r "$copyright" ]; then
-        cp "$copyright" "$APPDIR/usr/share/doc/mako/$package-LICENSE.txt"
+find "$APPDIR/usr/lib" -type f -printf '%f\n' | sort > "$APPDIR/usr/share/doc/mako/LIBS.txt"
+mkdir -p "$APPDIR/usr/share/doc/mako/system-licenses"
+for package in libpng16-16t64 libbrotli1 libbz2-1.0 libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1; do
+    if [ -f "/usr/share/doc/$package/copyright" ]; then
+        cp -L "/usr/share/doc/$package/copyright" "$APPDIR/usr/share/doc/mako/system-licenses/$package"
     fi
 done
 
@@ -76,18 +63,8 @@ chmod +x "$APPDIR/AppRun"
 cp "$ROOT/packaging/io.github.yrmuq.mako.desktop" "$APPDIR/mako.desktop"
 cp "$APPDIR/mako.desktop" "$APPDIR/usr/share/applications/io.github.yrmuq.mako.desktop"
 cp "$ROOT/resources/icon.svg" "$APPDIR/mako.svg"
-cp "$ROOT/resources/icon.png" "$APPDIR/.DirIcon"
+rsvg-convert -w 256 -h 256 "$APPDIR/mako.svg" -o "$APPDIR/mako.png"
+cp "$APPDIR/mako.png" "$APPDIR/.DirIcon"
 cp "$APPDIR/mako.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/mako.svg"
 
-OUT="$DIST/Mako-$ARCH.AppImage"
-cd "$DIST"
-set -- "Mako-$ARCH.AppImage"
-. "$PACK/channel.sh"
-if [ "$channel" = draft ]; then
-    rm -f "$1.zsync"
-    APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream "$APPDIR" "$OUT"
-else
-    APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream -u "$update_info" "$APPDIR" "$OUT"
-    zsyncmake -u "${MAKO_ASSET_URL:?Exact release AppImage URL is required}" -o "$1.zsync" "$1"
-fi
-chmod +x "$OUT"
+sh shared-ci/desktop/appimage.sh "$APPDIR"

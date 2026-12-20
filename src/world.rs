@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     festive::Tree,
     mounts::{Cargo, Mounts},
-    pack,
+    pack, Fault,
 };
 
 pub const SNOWMAN_SECONDS: f32 = 600.0;
@@ -128,12 +128,23 @@ impl Save {
     }
 
     fn read(path: &Path) -> io::Result<Self> {
-        let mut saved: Self = serde_json::from_reader(fs::File::open(path)?)?;
-        if saved.version != 1 {
+        #[derive(Deserialize)]
+        struct Header {
+            version: serde_json::Value,
+        }
+
+        // A future format may no longer have any of the current scene fields.
+        let bytes = fs::read(path)?;
+        if serde_json::from_slice::<Header>(&bytes)?.version != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "unknown scene version",
             ));
+        }
+        let mut saved: Self = serde_json::from_slice(&bytes)?;
+        if saved.winter.year.is_none() {
+            saved.winter.santa_bag = None;
+            saved.winter.santa_gifts.clear();
         }
         saved.chibis.retain(|id| pack::safe_id(id));
         saved.winter.piles.retain(|pile| {
@@ -211,35 +222,54 @@ pub struct World {
 }
 
 impl World {
-    pub fn load(default_chibi: &str) -> Self {
+    pub fn load(default_chibi: &str) -> Result<Self, Fault> {
         Self::open(scene_path(), default_chibi)
     }
 
-    fn open(path: PathBuf, default_chibi: &str) -> Self {
-        let lock = match scene_lock(&path) {
-            Ok(lock) => Some(lock),
+    fn open(path: PathBuf, default_chibi: &str) -> Result<Self, Fault> {
+        let lock = scene_lock(&path).map_err(|error| {
+            Fault::new(
+                "MAKO-WORLD-0003",
+                format!("Could not acquire the scene save lock: {error}"),
+            )
+        })?;
+        let save = match Save::read(&path) {
+            Ok(save) => save,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Save::new(default_chibi),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+                ) && error.get_ref().is_some_and(|e| e.is::<serde_json::Error>()) =>
+            {
+                let backup = backup_scene(&path).map_err(|e| {
+                    Fault::new(
+                        "MAKO-WORLD-0004",
+                        format!("Could not back up the damaged scene: {e}"),
+                    )
+                })?;
+                eprintln!(
+                    "MAKO-WORLD-0001: {error}. Original saved at {}",
+                    backup.display()
+                );
+                let save = Save::new(default_chibi);
+                save.write(&path).map_err(save_error)?;
+                save
+            }
             Err(error) => {
-                eprintln!("MAKO-WORLD-0003: Could not acquire the scene save lock: {error}");
-                None
+                return Err(Fault::new(
+                    "MAKO-WORLD-0001",
+                    format!("Could not read the saved scene: {error}"),
+                ))
             }
         };
-        let (save, path) = match Save::read(&path) {
-            Ok(save) => (save, Some(path)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                (Save::new(default_chibi), Some(path))
-            }
-            Err(error) => {
-                eprintln!("MAKO-WORLD-0001: Could not read the saved scene: {error}");
-                (Save::new(default_chibi), None)
-            }
-        };
-        Self {
-            path: path.filter(|_| lock.is_some()),
-            _lock: lock,
+        Ok(Self {
+            path: Some(path),
+            _lock: Some(lock),
             save,
             preview: None,
             save_at: None,
-        }
+        })
     }
 
     #[cfg(test)]
@@ -290,13 +320,41 @@ impl World {
         }
     }
 
-    pub fn uninstall(&mut self, id: &str) {
+    pub fn uninstall(&mut self, id: &str) -> Result<(), Fault> {
+        self.remove_pack(id, pack::uninstall)
+    }
+
+    fn remove_pack(
+        &mut self,
+        id: &str,
+        delete: impl FnOnce(&str) -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
+        let path = self
+            .path
+            .as_ref()
+            .ok_or_else(|| save_error(io::Error::other("No writable scene")))?;
+        let previous = self.save.chibis.clone();
         self.save.chibis.retain(|entry| entry != id);
+        if let Err(error) = self.save.write(path) {
+            self.save.chibis = previous;
+            self.save_at = Some(Instant::now());
+            return Err(save_error(error));
+        }
+        if let Err(error) = delete(id) {
+            self.save.chibis = previous;
+            self.save_at = Some(Instant::now());
+            self.flush();
+            return Err(error);
+        }
+        self.save_at = None;
         if let Some(preview) = &mut self.preview {
             preview.chibis.retain(|entry| entry != id);
         }
-        self.save_at = self.path.as_ref().map(|_| Instant::now());
-        self.flush();
+        Ok(())
+    }
+
+    pub fn allows_winter_gifts(&self) -> bool {
+        self.preview.is_some() || self.winter().year.is_some()
     }
 
     pub fn update_season(&mut self, year: Option<i32>) -> bool {
@@ -383,6 +441,23 @@ impl World {
     }
 }
 
+fn save_error(error: io::Error) -> Fault {
+    Fault::new(
+        "MAKO-WORLD-0002",
+        format!("Could not save the scene: {error}"),
+    )
+}
+
+fn backup_scene(path: &Path) -> io::Result<PathBuf> {
+    let mut backup = tempfile::Builder::new()
+        .prefix("scene-damaged-")
+        .suffix(".json")
+        .tempfile_in(path.parent().expect("scene directory"))?;
+    io::copy(&mut fs::File::open(path)?, &mut backup)?;
+    backup.as_file().sync_all()?;
+    Ok(backup.into_temp_path().keep()?)
+}
+
 fn scene_lock(path: &Path) -> io::Result<fs::File> {
     let directory = path.parent().expect("scene directory");
     fs::create_dir_all(directory)?;
@@ -424,18 +499,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exclusive_scene_and_damaged_save_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.json");
+        fs::write(&path, "{").unwrap();
+        let mut world = World::open(path.clone(), "bear").unwrap();
+        assert!(World::open(path.clone(), "bear").is_err());
+        assert!(fs::read_dir(dir.path()).unwrap().flatten().any(|e| e
+            .file_name()
+            .to_string_lossy()
+            .starts_with("scene-damaged-")
+            && fs::read(e.path()).unwrap() == b"{"));
+        world.add("cat".into());
+        world.start_preview();
+        assert!(world
+            .remove_pack("cat", |_| Err(Fault::new("test", "failure")))
+            .is_err());
+        assert_eq!(Save::read(&path).unwrap().chibis, ["bear", "cat"]);
+        assert_eq!(world.chibis(), ["bear", "cat"]);
+        world.remove_pack("cat", |_| Ok(())).unwrap();
+        assert_eq!(world.chibis(), ["bear"]);
+        drop(world);
+        assert_eq!(
+            World::open(path.clone(), "bear").unwrap().chibis(),
+            ["bear"]
+        );
+        let newer = fs::read_to_string(&path)
+            .unwrap()
+            .replace("\"version\":1", "\"version\":2");
+        fs::write(&path, &newer).unwrap();
+        assert!(World::open(path.clone(), "bear").is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), newer);
+    }
+
+    #[test]
+    fn a_newer_scene_with_different_fields_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.json");
+        let newer = r#"{"version":2,"actors":[{"id":"bear"}]}"#;
+        fs::write(&path, newer).unwrap();
+        assert!(World::open(path.clone(), "bear").is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), newer);
+    }
+
+    #[test]
+    fn failed_scene_write_keeps_the_file_and_active_roster() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.json");
+        let mut world = World::open(path.clone(), "kit").unwrap();
+        fs::create_dir(&path).unwrap();
+        let result = world.remove_pack("kit", |_| panic!("must not delete the archive"));
+        assert!(result.is_err());
+        assert_eq!(world.chibis(), ["kit"]);
+        fs::remove_dir(&path).unwrap();
+        world.checkpoint();
+        assert_eq!(Save::read(&path).unwrap().chibis, ["kit"]);
+    }
+
+    #[test]
     fn the_falling_star_and_discovered_bob_survive_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("scene.json");
         {
-            let mut world = World::open(path.clone(), pack::BUILTIN_ID);
+            let mut world = World::open(path.clone(), pack::BUILTIN_ID).unwrap();
             world.set_star(Some(0.38));
             world.start_preview();
             assert_eq!(world.star(), None);
             world.discover_bob();
             assert!(world.chibis().iter().any(|id| id == pack::BOB_ID));
         }
-        let world = World::open(path, pack::BUILTIN_ID);
+        let world = World::open(path, pack::BUILTIN_ID).unwrap();
         assert_eq!(world.star(), Some(0.38));
         assert!(world.bob_unlocked());
         assert_eq!(world.chibis(), [pack::BUILTIN_ID]);
@@ -474,7 +607,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("scene.json");
         {
-            let mut world = World::open(path.clone(), "bear-girl");
+            let mut world = World::open(path.clone(), "bear-girl").unwrap();
             world.add("bear-girl".into());
             world.update_season(Some(2027));
             world.winter_mut().piles.push(Pile {
@@ -501,7 +634,7 @@ mod tests {
             *world.tree_mut() = Some(Tree::new(0.50, 2027, true));
         }
         {
-            let mut world = World::open(path.clone(), "bear-girl");
+            let mut world = World::open(path.clone(), "bear-girl").unwrap();
             assert_eq!(world.chibis(), ["bear-girl", "bear-girl"]);
             assert!(!world.update_season(Some(2027)));
             assert_eq!(world.winter().piles[0].servings, 2);
@@ -518,7 +651,7 @@ mod tests {
             world.remove("bear-girl");
             world.remove("bear-girl");
         }
-        let world = World::open(path, "bear-girl");
+        let world = World::open(path, "bear-girl").unwrap();
         assert!(world.chibis().is_empty());
         assert!(world.winter().piles.is_empty());
         assert!(world.winter().snowman.is_none());
@@ -533,7 +666,7 @@ fn preview_never_writes_test_objects_or_rosters_to_the_scene_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scene.json");
     {
-        let mut world = World::open(path.clone(), "bear-girl");
+        let mut world = World::open(path.clone(), "bear-girl").unwrap();
         world.update_season(Some(2027));
         world.winter_mut().snowman = Some(Snowman {
             position: 0.4,
@@ -559,7 +692,7 @@ fn preview_never_writes_test_objects_or_rosters_to_the_scene_file() {
         world.remove("bear-girl");
         assert!(world.chibis().is_empty());
     }
-    let world = World::open(path, "bear-girl");
+    let world = World::open(path, "bear-girl").unwrap();
     assert_eq!(world.chibis(), ["bear-girl"]);
     assert_eq!(world.winter().snowman.unwrap().position, 0.4);
     assert_eq!(world.tree().unwrap().position, 0.65);
