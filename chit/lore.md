@@ -34,7 +34,7 @@
 
 ## External Compatibility Constraints
 
-- Verify the last signed 0.9.0 Flatpak reference during the first move from the flatpak subdirectory to the Pages root. Keep the signing key, remote name, app ID and stable branch unchanged.
+- Authenticate the 0.9.0 Flatpak history using its pinned reference before signing 1.0.0 at the Pages root with the new key. Keep the remote name, app ID and stable branch. Existing Flatpak installations need a reinstall.
 
 - KWin Wayland placement uses `zwlr_layer_shell_v1`. A normal toplevel is stacked and focused like an application window, so the pet cannot use one.
 - Keep the AppImage font libraries on the host so Fontconfig reads configuration files from the same distribution and version.

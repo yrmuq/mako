@@ -17,7 +17,7 @@ desktop:
   manifest: packaging/flatpak/io.github.yrmuq.mako.json
   remote: mako
   key: mako.gpg
-  key_sha256: ec8bfe7d835278a87e6982c5accfb0c0502035f907ceeb495d314e74a6e704d6
+  key_sha256: 6b318302a463eb601b109c784f8c83ab77966e9cb6635c1811a100d745a552ae
   url: https://yrmuq.github.io/mako/
   config: mako/config.toml
   key_transition:

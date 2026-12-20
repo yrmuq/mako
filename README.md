@@ -127,14 +127,7 @@ Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gea
 
 ### Flatpak
 
-Download [Mako.flatpakref](https://github.com/yrmuq/mako/releases/latest/download/Mako.flatpakref) from GitHub Releases and open it in your software manager. Flathub supplies the Freedesktop runtime. Use `flatpak update io.github.yrmuq.mako` or a software manager for updates. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed applications. The standalone `Mako-x86_64.flatpak` bundle is also available for manual installation.
-
-When upgrading from 0.9.0 or earlier, wait until the first release using the new repository address is published. Then change the URL once. This keeps the existing signing key and local data. Replace `--user` with `--system` for a system installation.
-
-```sh
-flatpak remote-modify --user --url=https://yrmuq.github.io/mako/ mako
-flatpak update --user io.github.yrmuq.mako
-```
+Download [Mako.flatpakref](https://github.com/yrmuq/mako/releases/latest/download/Mako.flatpakref) from GitHub Releases and open it in your software manager. Flathub supplies the Freedesktop runtime. Your software manager handles updates. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed applications. The standalone `Mako-x86_64.flatpak` bundle is also available for manual installation.
 
 ---
 
