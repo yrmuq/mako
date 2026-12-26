@@ -1,6 +1,6 @@
-# Lore
-
 ## Required Behavior
+
+- Compare development builds against their stable base so the same stable version never appears as an update.
 
 - Use KWin only for work area and fullscreen reports. The tray uses its own layer-shell surface and the scene keeps a separate input region.
 - The tray plus and minus change live copies. The Chibis controls change the quick list independently. Keep Add open for repeated selection.
@@ -34,16 +34,15 @@
 
 ## External Compatibility Constraints
 
-- Authenticate the 0.9.0 Flatpak history using its pinned reference before signing 1.0.0 at the Pages root with the new key. Keep the remote name, app ID and stable branch. Existing Flatpak installations need a reinstall.
+- Preserve the Flatpak app ID, stable branch, remote name and signed history so installed copies can update in place. Installations using the previous signing key need a one-time reinstall.
 
 - KWin Wayland placement uses `zwlr_layer_shell_v1`. A normal toplevel is stacked and focused like an application window, so the pet cannot use one.
 - Keep the AppImage font libraries on the host so Fontconfig reads configuration files from the same distribution and version.
-- The dev draft stays unpublished, so GitHub's get-release-by-tag endpoint does not return it. Update that release by listing releases and using its id.
 - KWin drops the Wayland client if a layer-shell buffer does not match the size from the latest configure and the output scale. Size the buffer from that pair.
 - KWin drops the Wayland client if the layer surface moves while a pointer button is held. Keep one anchored surface, move the drawing inside it, and limit pointer input to the pet.
 
 ## Compatibility Workarounds
 
-- Use the Settings portal for live color changes. Flatpak may keep an old file after Plasma replaces kdeglobals.
-- KWin reads the workspace script outside Flatpak. Use the app cache until the first output report because the runtime directory can have a different host path.
+- Use the Settings portal for live color changes. Flatpak may keep an old file after Plasma replaces kdeglobals. Keep the file fallback until all supported desktops expose a portal preference.
+- KWin reads the workspace script outside Flatpak. Use the app cache until the first output report because the runtime directory can have a different host path. Retain this until both processes can share the same runtime path.
 - Keep the iced text clipping, Wayland resize and alpha patches until upstream reliably handles partial menu redraws and transparent panels.

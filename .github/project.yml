@@ -4,8 +4,8 @@ id: io.github.yrmuq.mako
 ecosystem: cargo
 architectures: [x86_64]
 formats: [appimage, flatpak]
-versions: [VERSION, Cargo.toml, Cargo.lock]
-inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.mako.json]
+versions: [VERSION, Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.mako.metainfo.xml]
+inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.mako.json, packaging/flatpak/io.github.yrmuq.mako.metainfo.xml]
 commands:
   check: sh packaging/check.sh
   appimage: sh packaging/appimage/build.sh && sh packaging/appimage/check.sh
@@ -13,6 +13,7 @@ commands:
   test: sh packaging/tests/native-flatpak.sh "$CHANNEL"
   upgrade: sh packaging/flatpak/check.sh
 desktop:
+  numbered_dev: true
   title: mako-chibis
   manifest: packaging/flatpak/io.github.yrmuq.mako.json
   remote: mako

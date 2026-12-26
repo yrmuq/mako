@@ -21,7 +21,7 @@
 - `src/i18n.rs` — `languages/*.ini` discovery, system locale matching and English fallback.
 - `src/config.rs` — XDG preferences, single-instance activation and host desktop configuration paths.
 - `src/theme.rs` and `src/theme/portal.rs` — KDE colors and fonts for settings and the tray panel.
-- `src/about.rs` and `src/updates.rs` — attribution, Dev activation, GitHub release checks and portal links.
+- `src/about.rs` and `src/updates.rs` — attribution, Dev activation, GitHub release checks against the stable base and portal links.
 - `src/desktop.rs` and `src/desktop/ui.rs` — tray, quick panel, preferences and ZIP import.
 - `src/desktop/layer.rs`, `shell.rs`, `motion.rs` and `viewport.rs` — layer-shell and native tray windows, output placement, animation and input regions.
 - `src/icons.rs` — desktop icon themes, Flatpak host symlinks, icon sources and symbolic tint detection.
@@ -34,5 +34,7 @@
 - `packaging/appimage/` — `x86_64` AppImage packaging, update metadata and native session checks.
 - `packaging/flatpak/` — x86_64 Flatpak manifest, SDK build, public key and signature checks.
 - `packaging/tests/` — native display sessions, system color changes, tray re-registration and tooltips, Plasma tray and Gear Lever upgrades.
-- `.github/project.yml`, `.github/workflows/` and `renovate.json` — desktop profile, shared checks, development drafts, stable publication, signed Pages updates, Renovate and Trivy.
+- `.github/project.yml`, `.github/workflows/` and `renovate.json` — desktop profile, shared checks, numbered development drafts, stable publication, signed Pages updates, Renovate and Trivy.
 - `third_party/` — patched iced and softbuffer dependencies.
+- `packaging/flatpak/io.github.yrmuq.mako.metainfo.xml` — Flatpak release history updated by the shared version writer.
+- `assets/screenshot-dark.webp` and `assets/screenshot-light.webp` — matching settings screenshots for the README.

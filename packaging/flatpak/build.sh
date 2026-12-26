@@ -6,7 +6,6 @@ case "$ARCH" in x86_64) ;; *) exit 1 ;; esac
 case "$CHANNEL" in stable|test) ;; *) exit 1 ;; esac
 # Vendoring keeps the SDK build offline and tied to Cargo.lock.
 mkdir -p cargo dist
-sed -i "s|<release version=.*|<release version=\"$(cat VERSION)\"/>|" packaging/flatpak/io.github.yrmuq.mako.metainfo.xml
 if [ ! -d vendor ]; then
     cargo vendor --locked vendor | sed 's@directory = ".*"@directory = "/run/build/mako/vendor"@' > cargo/config.toml
 fi
