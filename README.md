@@ -8,16 +8,18 @@
 ---
 
 > [!NOTE]
-> Mako is in active development. Older preferences may behave differently. Use **Reset** in General or Dev to restore defaults for that tab.
-
+> Mako is in active development and may contain bugs. Saved preferences can become outdated. Use `Reset` in General or Dev to restore defaults for that tab.
 
 ---
 
-`mako` is a desktop pet for KDE Plasma with animated characters that interact with the desktop and each other. Its Rust simulation runs independently of the iced tray panel and settings so closing the controls keeps the scene alive. Each frame is drawn from separate parts on a skeleton.
+> [!WARNING]
+> This project includes modified copies of `iced_tiny_skia`, `iced_winit` and `softbuffer`. When redistributing them, keep the applicable [license and copyright notices](third_party/).
 
-<p align="center">
-  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
-</p>
+---
+
+`mako` is a desktop pet for KDE Plasma with animated characters that interact with the desktop and each other. Its Rust simulation runs independently of the `iced` tray panel and settings so closing the controls keeps the scene alive. Each frame is drawn from separate parts on a skeleton.
+
+<table align="center"><tr><td align="center"><img src="assets/screenshot-dark.webp" alt="Dark Theme"><br>Dark Theme</td><td align="center"><img src="assets/screenshot-light.webp" alt="Light Theme"><br>Light Theme</td></tr></table>
 
 ---
 
@@ -27,10 +29,6 @@
 - Multiple live chibis, ZIP character packs and a quick list in the KDE tray.
 - Native Wayland and X11 support with English and Russian controls that follow the Plasma theme.
 - Local scene storage, seasonal events and optional weather from Open-Meteo.
-
-<p align="center">
-  <img src="assets/readme-poster.webp" alt="Lion girl, Bear girl and Turtle boy on a desktop ledge" width="620">
-</p>
 
 ---
 
@@ -94,7 +92,6 @@ Use **Chibis → Import** to install a ZIP, then choose the character in **Add**
 | `creature/*.png` | Parts, named `head`, `left-hand`, `eyes-open` |
 | `pocket/*.png` | Items, named `it-1`, `it-2` |
 
-
 </details>
 
 ---
@@ -115,17 +112,21 @@ Use **Chibis → Import** to install a ZIP, then choose the character in **Add**
 
 ### Release Scheme
 
-Breaking changes raise the major version, new features raise the minor version and fixes raise the patch version. Eligible weekly dependency and security releases also raise the patch version. See the [latest stable release](https://github.com/yrmuq/mako/releases/latest) and [all releases](https://github.com/yrmuq/mako/releases). Each release includes `SHA256SUMS`.
+Breaking changes raise the major version. Backward-compatible features raise the minor version. Fixes and eligible weekly dependency or security updates raise the patch version. Each stable release includes a combined `SHA256SUMS` manifest.
+
+Download the [latest stable release](https://github.com/yrmuq/mako/releases/latest) or browse [all releases](https://github.com/yrmuq/mako/releases).
+
+Private development drafts use `X.Y.Z-dev.N`. Both formats share the same build number. Update checks compare `X.Y.Z` with the latest stable release.
 
 ### AppImage
 
 Download the `x86_64` AppImage from the [latest stable release](https://github.com/yrmuq/mako/releases/latest) or [release archive](https://github.com/yrmuq/mako/releases). It requires Linux with glibc 2.43 or newer and KDE Plasma. Wayland requires `zwlr_layer_shell_v1` to display characters. Without it, the controls open in regular windows and the scene stays offline. The KWin script reports the work area and fullscreen state for each monitor. Current builds are tested on Ubuntu 26.04 and Fedora 45.
 
-Import the `.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). Its embedded update metadata points to the release's `.zsync` file for stable updates. Development drafts have no update channel.
+Import only `Mako-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). Its embedded update metadata points to the release's `.zsync` file for stable updates. Development drafts have no update channel.
 
 ### Flatpak
 
-Download [Mako.flatpakref](https://github.com/yrmuq/mako/releases/latest/download/Mako.flatpakref) from GitHub Releases and open it in your software manager. Flathub supplies the Freedesktop runtime. Your software manager handles updates. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed applications. The standalone `Mako-x86_64.flatpak` bundle is also available for manual installation.
+Download [Mako.flatpakref](https://github.com/yrmuq/mako/releases/latest/download/Mako.flatpakref) from GitHub Releases and open it in your software manager. Flathub supplies the Freedesktop runtime. Use your software manager or `flatpak update` for updates. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed applications. The standalone `Mako-x86_64.flatpak` bundle is also available for manual installation.
 
 ---
 

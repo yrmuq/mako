@@ -37,12 +37,22 @@ fn version(value: &str) -> Option<[u64; 3]> {
     parts.try_into().ok()
 }
 
+fn installed_version(value: &str) -> Option<[u64; 3]> {
+    let Some((base, build)) = value.split_once("-dev.") else {
+        return version(value);
+    };
+    if build.is_empty() || build.starts_with('0') || !build.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    version(base)
+}
+
 fn available(release: Release, current: &str) -> Result<Option<String>, ()> {
     if release.draft || release.prerelease {
         return Err(());
     }
     let latest = version(&release.tag_name).ok_or(())?;
-    let current = version(current).ok_or(())?;
+    let current = installed_version(current).ok_or(())?;
     Ok((latest > current).then_some(release.tag_name))
 }
 
@@ -158,14 +168,24 @@ mod tests {
             ("v0.3.0", true, false, Err(())),
             ("v0.3.0", false, true, Err(())),
             ("v0.3.0-beta.1", false, false, Err(())),
+            ("v0.3.0-dev.1", false, false, Err(())),
             ("invalid", false, false, Err(())),
         ] {
-            let release = Release {
-                tag_name: tag.into(),
-                prerelease,
-                draft,
-            };
-            assert_eq!(available(release, "0.2.0"), expected, "{tag}");
+            for current in ["0.2.0", "0.2.0-dev.1", "0.2.0-dev.12"] {
+                let release = Release {
+                    tag_name: tag.into(),
+                    prerelease,
+                    draft,
+                };
+                assert_eq!(available(release, current), expected, "{current} -> {tag}");
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_development_numbers() {
+        for build in ["", "0", "01", "+1", "-1", "1.2", "1-dev.2", "beta"] {
+            assert_eq!(installed_version(&format!("0.2.0-dev.{build}")), None);
         }
     }
 }

@@ -13,6 +13,7 @@
   <url type="bugtracker">https://github.com/yrmuq/mako/issues</url>
   <developer id="io.github.yrmuq"><name>yrmuq</name></developer>
   <releases>
+    <release version="1.0.0"/>
     <release version="0.9.0"/>
   </releases>
   <content_rating type="oars-1.1"/>

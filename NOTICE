@@ -5,12 +5,7 @@ This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
 the Free Software Foundation, version 3 of the License.
 
-The settings and tray panel layout incorporate code from shinpi
-(https://github.com/yrmuq/shinpi), Copyright (C) 2026 yrmuq, GPL-3.0-only.
-
-The iced window and tray code, renderer patches and packaging also use code
-from Yoin (https://github.com/yrmuq/yoin), Copyright (C) 2026 yrmuq,
-GPL-3.0-or-later. See third_party for the upstream library licenses.
+See third_party for the upstream library licenses.
 
 KDE Breeze icons are provided under the LGPL-3.0-or-later.
 See ui/icons/COPYING in the source tree or COPYING in the AppImage.
