@@ -31,8 +31,6 @@ cp "$ROOT"/languages/*.ini "$APPDIR/usr/share/mako/languages/"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/README.md" "$PACK/BUNDLED.txt" \
     "$ROOT/ui/icons/COPYING" \
     "$APPDIR/usr/share/doc/mako/"
-mkdir -p "$APPDIR/usr/share/doc/mako/assets"
-cp "$ROOT/resources/icon.svg" "$ROOT/assets/logo.webp" "$ROOT/assets/screenshot.webp" "$APPDIR/usr/share/doc/mako/assets/"
 
 # Graphics and display transports stay on the host with its GPU driver.
 ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do

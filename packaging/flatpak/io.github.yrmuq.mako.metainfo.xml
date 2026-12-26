@@ -12,9 +12,6 @@
   <url type="homepage">https://github.com/yrmuq/mako</url>
   <url type="bugtracker">https://github.com/yrmuq/mako/issues</url>
   <developer id="io.github.yrmuq"><name>yrmuq</name></developer>
-  <screenshots>
-    <screenshot type="default"><image>https://raw.githubusercontent.com/yrmuq/mako/main/assets/screenshot.webp</image></screenshot>
-  </screenshots>
   <releases>
     <release version="0.9.0"/>
   </releases>
