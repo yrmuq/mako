@@ -3,6 +3,7 @@
 
 mod about;
 mod app;
+mod channel;
 mod combat;
 mod config;
 mod desktop;
@@ -61,13 +62,58 @@ impl fmt::Display for Fault {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Launch {
+    Default,
+    Background,
+    Settings,
+    Window,
+    Help,
+}
+
+impl Launch {
+    fn parse(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Self, Fault> {
+        let Some(arg) = args.next() else {
+            return Ok(Self::Default);
+        };
+        let mode = match arg.to_str() {
+            Some("--settings") => Self::Settings,
+            Some("--window") => Self::Window,
+            Some("--background") => Self::Background,
+            Some("--help" | "-h") => Self::Help,
+            _ => return Err(Fault::new("MAKO-CLI-0001", "Unknown option. See --help.")),
+        };
+        if args.next().is_some() {
+            return Err(Fault::new(
+                "MAKO-CLI-0002",
+                "Choose a single startup option. See --help.",
+            ));
+        }
+        Ok(mode)
+    }
+}
+
 pub fn run() -> Result<(), Fault> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("mako — a desktop pet for KDE Plasma\n\nDrag with the left button and release to throw. Open settings from the tray.\n\n  --window    Open the tray panel\n  --background  Run in the tray\n  --settings  Open settings at startup\n  --help      Show this help");
+    let launch = Launch::parse(env::args_os().skip(1))?;
+    if launch == Launch::Help {
+        println!("{} — a desktop pet for KDE Plasma\n\nDrag with the left button and release to throw. Open settings from the tray.\n\n  --window    Open the tray panel\n  --background  Run in the tray\n  --settings  Open settings at startup\n  --help      Show this help", crate::channel::NAME);
         return Ok(());
     }
-    desktop::run(session()?, args.iter().any(|arg| arg == "--settings"))
+    desktop::run(session()?, launch)
+}
+
+#[test]
+fn startup_mode_is_validated_before_session_and_activation() {
+    for (flag, expected) in [
+        ("--window", Launch::Window),
+        ("--settings", Launch::Settings),
+        ("--background", Launch::Background),
+        ("-h", Launch::Help),
+    ] {
+        assert_eq!(Launch::parse([flag.into()].into_iter()).unwrap(), expected);
+    }
+    assert!(Launch::parse(["--unknown".into()].into_iter()).is_err());
+    assert!(Launch::parse(["--window".into(), "--settings".into()].into_iter()).is_err());
 }
 
 #[derive(Clone, Copy)]

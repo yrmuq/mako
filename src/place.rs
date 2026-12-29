@@ -53,7 +53,52 @@ pub struct Kwin {
     plugin: String,
 }
 
+pub struct Tracker {
+    stop: Sender<()>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Tracker {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 impl Kwin {
+    pub fn track(fullscreen: Sender<Vec<FullscreenOutput>>) -> Tracker {
+        let (stop, closed) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut reported = false;
+            loop {
+                match Self::install(fullscreen.clone()) {
+                    Ok(_script) => {
+                        let _ = closed.recv();
+                        break;
+                    }
+                    Err(error) => {
+                        if !reported {
+                            eprintln!("MAKO-UI-0003: KWin workspace tracking unavailable: {error}");
+                            reported = true;
+                        }
+                        if fullscreen.send(Vec::new()).is_err()
+                            || closed.recv_timeout(Duration::from_secs(5))
+                                != Err(mpsc::RecvTimeoutError::Timeout)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        Tracker {
+            stop,
+            worker: Some(worker),
+        }
+    }
+
     pub fn install(
         fullscreen: Sender<Vec<FullscreenOutput>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -83,9 +128,11 @@ impl Kwin {
         let id = zbus::block_on(async {
             let scripting =
                 Proxy::new(&bus, SERVICE, "/Scripting", "org.kde.kwin.Scripting").await?;
-            let _ = scripting
-                .call::<_, _, bool>("unloadScript", &(LEGACY_SCRIPT,))
-                .await;
+            if !crate::channel::DEV {
+                let _ = scripting
+                    .call::<_, _, bool>("unloadScript", &(LEGACY_SCRIPT,))
+                    .await;
+            }
             scripting
                 .call::<_, _, i32>("loadScript", &(name, plugin.as_str()))
                 .await

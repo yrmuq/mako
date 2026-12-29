@@ -5,11 +5,13 @@ use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::net::UnixDatagram;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use toml_edit::{DocumentMut, Value};
 
 use crate::sim::SPRITE_H;
 use crate::weather::Location;
-use crate::Fault;
+use crate::{Fault, Launch};
 
 const MIN_SCALE: f32 = 0.2;
 const MAX_SCALE: f32 = 2.0;
@@ -130,106 +132,146 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Result<Self, Fault> {
-        match fs::read_to_string(path()) {
-            Ok(text) => Ok(Self::from_config(&text)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(Fault::new(
-                "MAKO-CFG-0005",
-                format!("Could not read preferences: {e}"),
-            )),
-        }
+        Self::read(&path()).map(|(settings, _)| settings)
     }
 
+    fn read(path: &Path) -> Result<(Self, Option<DocumentMut>), Fault> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
+                return Ok((Self::default(), None));
+            }
+            Err(e) => {
+                return Err(Fault::new(
+                    "MAKO-CFG-0005",
+                    format!("Could not read preferences: {e}"),
+                ))
+            }
+        };
+        let document = text.parse::<DocumentMut>().map_err(|_| {
+            Fault::new(
+                "MAKO-CFG-0007",
+                "Invalid TOML preferences. The file was left unchanged.",
+            )
+        })?;
+        let settings = Self::parse(&document)?;
+        Ok((settings, Some(document)))
+    }
+
+    #[cfg(test)]
     fn from_config(text: &str) -> Self {
+        Self::parse(&text.parse().unwrap()).unwrap()
+    }
+
+    fn parse(document: &DocumentMut) -> Result<Self, Fault> {
         let mut settings = Self::default();
         let mut has_favorites = false;
-        for line in text.lines() {
-            let line = line.trim();
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
+        for (key, item) in document.iter() {
+            let invalid = || {
+                Fault::new(
+                    "MAKO-CFG-0008",
+                    format!("Invalid value for {key}. The file was left unchanged."),
+                )
             };
-            let raw = value.trim();
-            let value = raw.trim_matches('"');
-            match key.trim() {
-                "autostart" => settings.autostart = value.parse().unwrap_or(settings.autostart),
-                "tray_animations" => {
-                    settings.tray_animations = value.parse().unwrap_or(settings.tray_animations)
-                }
-                "auto_updates" => {
-                    settings.auto_updates = value.parse().unwrap_or(settings.auto_updates)
-                }
-                "tiles" => settings.tiles = value.parse().unwrap_or(settings.tiles),
-                "lock_window_size" => {
-                    settings.lock_window_size = value.parse().unwrap_or(settings.lock_window_size)
-                }
-                "settings_width" => {
-                    settings.settings_width = value
-                        .parse()
-                        .unwrap_or(settings.settings_width)
-                        .clamp(360, 2200)
-                }
-                "settings_height" => {
-                    settings.settings_height = value
-                        .parse()
-                        .unwrap_or(settings.settings_height)
-                        .clamp(240, 1800)
-                }
-                "logo_size" => {
-                    settings.logo_size = value.parse().unwrap_or(settings.logo_size).clamp(32, 256)
-                }
-                "panel_position" => {
-                    settings.panel_position =
-                        value.parse().unwrap_or(settings.panel_position).clamp(0, 8)
-                }
-                "panel_scale" => {
-                    settings.panel_scale =
-                        panel_scale(value.parse().unwrap_or(settings.panel_scale))
-                }
-                "tile_columns" => {
-                    settings.tile_columns =
-                        value.parse().unwrap_or(settings.tile_columns).clamp(3, 6)
-                }
-                "dev_tab" => settings.dev_tab = value.parse().unwrap_or(false),
-                "language" if crate::i18n::valid_code(value) => {
-                    settings.language = value.to_ascii_lowercase().replace('_', "-");
+            let number = || {
+                item.as_integer()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .or_else(|| item.as_str()?.parse().ok())
+                    .ok_or_else(invalid)
+            };
+            let boolean = || {
+                item.as_bool()
+                    .or_else(|| item.as_str()?.parse().ok())
+                    .ok_or_else(invalid)
+            };
+            let string = || item.as_str().ok_or_else(invalid);
+            match key {
+                "autostart" => settings.autostart = boolean()?,
+                "tray_animations" => settings.tray_animations = boolean()?,
+                "auto_updates" => settings.auto_updates = boolean()?,
+                "tiles" => settings.tiles = boolean()?,
+                "lock_window_size" => settings.lock_window_size = boolean()?,
+                "settings_width" => settings.settings_width = number()?.clamp(360, 2200),
+                "settings_height" => settings.settings_height = number()?.clamp(240, 1800),
+                "logo_size" => settings.logo_size = number()?.clamp(32, 256),
+                "panel_position" => settings.panel_position = number()?.min(8),
+                "panel_scale" => settings.panel_scale = panel_scale(number()?),
+                "tile_columns" => settings.tile_columns = number()?.clamp(3, 6),
+                "dev_tab" => settings.dev_tab = boolean()?,
+                "language" => {
+                    let code = string()?;
+                    if !crate::i18n::valid_code(code) {
+                        return Err(invalid());
+                    }
+                    settings.language = code.to_ascii_lowercase().replace('_', "-");
                 }
                 "theme" => {
-                    settings.theme = match value {
+                    settings.theme = match string()? {
                         "light" => ThemePref::Light,
                         "dark" => ThemePref::Dark,
-                        _ => ThemePref::System,
+                        "system" => ThemePref::System,
+                        _ => return Err(invalid()),
                     }
                 }
                 "input_mode" => {
-                    settings.input_mode = match value {
+                    settings.input_mode = match string()? {
                         "background" => InputMode::Background,
                         "auto" => InputMode::Auto,
-                        _ => InputMode::Main,
+                        "main" => InputMode::Main,
+                        _ => return Err(invalid()),
                     }
                 }
-                "snow_size" => settings.snow_size = proportion(value),
-                "snow_speed" => settings.snow_speed = proportion(value),
+                "snow_size" => settings.snow_size = number()?.clamp(25, 200),
+                "snow_speed" => settings.snow_speed = number()?.clamp(25, 200),
                 "precipitation" => {
-                    settings.precipitation = match value {
-                        "false" | "off" => PrecipitationMode::Off,
-                        "auto" => PrecipitationMode::Auto,
-                        _ => PrecipitationMode::On,
+                    settings.precipitation = match item.as_str() {
+                        Some("off" | "false") => PrecipitationMode::Off,
+                        Some("auto") => PrecipitationMode::Auto,
+                        Some("on" | "true") => PrecipitationMode::On,
+                        None if boolean()? => PrecipitationMode::On,
+                        None => PrecipitationMode::Off,
+                        _ => return Err(invalid()),
                     }
                 }
                 "weather_location" => {
-                    settings.weather_location = serde_json::from_str::<String>(raw)
-                        .ok()
-                        .and_then(|json| serde_json::from_str::<Location>(&json).ok())
-                        .filter(Location::valid);
+                    if !string()?.is_empty() {
+                        let place: Location =
+                            serde_json::from_str(string()?).map_err(|_| invalid())?;
+                        if !place.valid() {
+                            return Err(invalid());
+                        }
+                        settings.weather_location = Some(place);
+                    }
                 }
-                "chibi" if crate::pack::safe_id(value) => settings.chibi = value.to_string(),
-                "scale" => settings.scale = value.to_owned(),
-                "width" => settings.width = proportion(value),
-                "height" => settings.height = proportion(value),
+                "chibi" => {
+                    if !crate::pack::safe_id(string()?) {
+                        return Err(invalid());
+                    }
+                    settings.chibi = string()?.to_owned();
+                }
+                "scale" => {
+                    let scale = item
+                        .as_float()
+                        .map(|n| n as f32)
+                        .or_else(|| item.as_integer().map(|n| n as f32))
+                        .or_else(|| item.as_str()?.parse().ok())
+                        .filter(|n| n.is_finite())
+                        .ok_or_else(invalid)?;
+                    settings.scale = scale.to_string();
+                }
+                "width" => settings.width = number()?.clamp(25, 200),
+                "height" => settings.height = number()?.clamp(25, 200),
                 "favorites" => {
                     has_favorites = true;
                     settings.favorites.clear();
-                    for id in value.split(',').filter(|id| crate::pack::safe_id(id)) {
+                    for id in string()?
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                    {
+                        if !crate::pack::safe_id(id) {
+                            return Err(invalid());
+                        }
                         if !settings.favorites.iter().any(|value| value == id) {
                             settings.favorites.push(id.to_string());
                         }
@@ -241,11 +283,17 @@ impl Settings {
         if !has_favorites && settings.chibi != crate::pack::BUILTIN_ID {
             settings.favorites.push(settings.chibi.clone());
         }
-        settings
+        Ok(settings)
     }
 
     pub fn save(&self) -> Result<(), Fault> {
-        let path = path();
+        self.write(&path())
+    }
+
+    fn write(&self, path: &Path) -> Result<(), Fault> {
+        let (_, source) = Self::read(path)?;
+        let replace = source.is_some();
+        let mut document = source.unwrap_or_default();
         let Some(parent) = path.parent() else {
             return Err(Fault::new(
                 "MAKO-CFG-0001",
@@ -264,43 +312,49 @@ impl Settings {
             .map_or_else(String::new, |place| {
                 serde_json::to_string(place).expect("serializable weather location")
             });
-        let weather_location =
-            serde_json::to_string(&weather_location).expect("quoted config string");
-        let body = format!(
-            "language = \"{}\"\ndev_tab = {}\ntheme = \"{}\"\ninput_mode = \"{}\"\nchibi = \"{}\"\nscale = \"{}\"\nwidth = {}\nheight = {}\nfavorites = \"{}\"\nprecipitation = \"{}\"\nweather_location = {}\nsnow_size = {}\nsnow_speed = {}\nautostart = {}\ntray_animations = {}\nauto_updates = {}\ntiles = {}\nlock_window_size = {}\nsettings_width = {}\nsettings_height = {}\nlogo_size = {}\npanel_position = {}\npanel_scale = {}\ntile_columns = {}\n",
-            self.language,
-            self.dev_tab,
-            match self.theme {
-                ThemePref::System => "system",
-                ThemePref::Light => "light",
-                ThemePref::Dark => "dark",
-            },
+        let mut set = |key: &str, mut value: Value| {
+            if let Some(old) = document.get(key).and_then(|item| item.as_value()) {
+                *value.decor_mut() = old.decor().clone();
+            }
+            document[key] = toml_edit::Item::Value(value);
+        };
+        set("language", self.language.as_str().into());
+        set("dev_tab", self.dev_tab.into());
+        set("theme", self.theme.key().into());
+        set(
+            "input_mode",
             match self.input_mode {
                 InputMode::Main => "main",
                 InputMode::Background => "background",
                 InputMode::Auto => "auto",
-            },
-            self.chibi,
-            self.pet_scale(),
-            self.width,
-            self.height,
-            self.favorites.join(","),
-            self.precipitation.key(),
-            weather_location,
-            self.snow_size,
-            self.snow_speed,
-            self.autostart,
-            self.tray_animations,
-            self.auto_updates,
-            self.tiles,
-            self.lock_window_size,
-            self.settings_width,
-            self.settings_height,
-            self.logo_size,
-            self.panel_position,
-            self.panel_scale,
-            self.tile_columns,
+            }
+            .into(),
         );
+        set("chibi", self.chibi.as_str().into());
+        set("scale", self.pet_scale().to_string().into());
+        set("favorites", self.favorites.join(",").into());
+        set("precipitation", self.precipitation.key().into());
+        set("weather_location", weather_location.into());
+        set("autostart", self.autostart.into());
+        set("tray_animations", self.tray_animations.into());
+        set("auto_updates", self.auto_updates.into());
+        set("tiles", self.tiles.into());
+        set("lock_window_size", self.lock_window_size.into());
+        for (key, value) in [
+            ("width", self.width),
+            ("height", self.height),
+            ("snow_size", self.snow_size),
+            ("snow_speed", self.snow_speed),
+            ("settings_width", self.settings_width),
+            ("settings_height", self.settings_height),
+            ("logo_size", self.logo_size),
+            ("panel_position", self.panel_position),
+            ("panel_scale", self.panel_scale),
+            ("tile_columns", self.tile_columns),
+        ] {
+            set(key, i64::from(value).into());
+        }
+        let body = document.to_string();
         let temporary = (|| -> io::Result<_> {
             let mut file = tempfile::NamedTempFile::new_in(parent)?;
             file.write_all(body.as_bytes())?;
@@ -313,12 +367,26 @@ impl Settings {
                 format!("Could not write the config file: {error}"),
             )
         })?;
-        temporary.persist(&path).map(|_| ()).map_err(|error| {
+        persist_file(temporary, path, replace).map_err(|error| {
             Fault::new(
                 "MAKO-CFG-0004",
                 format!("Could not replace the config file: {error}"),
             )
         })
+    }
+
+    pub fn reset_general(&mut self) {
+        let defaults = Self::default();
+        self.theme = defaults.theme;
+        self.language = defaults.language;
+        self.tiles = defaults.tiles;
+        self.panel_position = defaults.panel_position;
+        self.panel_scale = defaults.panel_scale;
+        self.tile_columns = defaults.tile_columns;
+        self.tray_animations = defaults.tray_animations;
+        self.scale = defaults.scale;
+        self.input_mode = defaults.input_mode;
+        self.precipitation = defaults.precipitation;
     }
 
     pub fn pet_scale(&self) -> f32 {
@@ -358,8 +426,17 @@ impl Settings {
     }
 }
 
-fn proportion(value: &str) -> u32 {
-    value.parse::<u32>().unwrap_or(100).clamp(25, 200)
+pub(crate) fn persist_file(
+    temporary: tempfile::NamedTempFile,
+    path: &Path,
+    replace: bool,
+) -> io::Result<()> {
+    if replace && !path.is_symlink() {
+        temporary.persist(path)?;
+    } else {
+        temporary.persist_noclobber(path)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
@@ -381,9 +458,9 @@ pub(crate) fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&
     None
 }
 
-pub fn instance() -> Result<Option<UnixDatagram>, Fault> {
-    let home = config_home().join("mako");
-    activate(&home).map_err(|error| {
+pub fn instance(mode: Launch) -> Result<Option<UnixDatagram>, Fault> {
+    let home = config_home().join(crate::channel::SLUG);
+    activate(&home, mode).map_err(|error| {
         Fault::new(
             "MAKO-CFG-0006",
             format!("Could not register the settings window: {error}"),
@@ -391,14 +468,14 @@ pub fn instance() -> Result<Option<UnixDatagram>, Fault> {
     })
 }
 
-fn activate(home: &std::path::Path) -> io::Result<Option<UnixDatagram>> {
+fn activate(home: &std::path::Path, mode: Launch) -> io::Result<Option<UnixDatagram>> {
     use std::os::{
         linux::net::SocketAddrExt,
         unix::{fs::MetadataExt, net::SocketAddr},
     };
     fs::create_dir_all(home)?;
     let dir = fs::metadata(home)?;
-    let name = format!("mako-{}-{}", dir.dev(), dir.ino());
+    let name = format!("{}-{}-{}", crate::channel::SLUG, dir.dev(), dir.ino());
     let addr = SocketAddr::from_abstract_name(name.as_bytes())?;
     match UnixDatagram::bind_addr(&addr) {
         Ok(socket) => {
@@ -406,9 +483,14 @@ fn activate(home: &std::path::Path) -> io::Result<Option<UnixDatagram>> {
             Ok(Some(socket))
         }
         Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            let request: &[u8] = match mode {
+                Launch::Settings | Launch::Default => b"settings",
+                Launch::Window => b"window",
+                Launch::Background | Launch::Help => return Ok(None),
+            };
             let sender = UnixDatagram::unbound()?;
             sender.set_nonblocking(true)?;
-            sender.send_to_addr(b"settings", &addr)?;
+            sender.send_to_addr(request, &addr)?;
             Ok(None)
         }
         Err(e) => Err(e),
@@ -418,15 +500,26 @@ fn activate(home: &std::path::Path) -> io::Result<Option<UnixDatagram>> {
 #[test]
 fn second_launch_requests_settings() {
     let dir = tempfile::tempdir().unwrap();
-    let socket = activate(dir.path()).unwrap().unwrap();
-    assert!(activate(dir.path()).unwrap().is_none());
-    let mut buf = [0; 8];
-    socket.recv(&mut buf).unwrap();
-    assert_eq!(&buf, b"settings");
+    let socket = activate(dir.path(), Launch::Default).unwrap().unwrap();
+    let mut buf = [0; 16];
+    for (mode, expected) in [
+        (Launch::Default, "settings"),
+        (Launch::Settings, "settings"),
+        (Launch::Window, "window"),
+    ] {
+        assert!(activate(dir.path(), mode).unwrap().is_none());
+        let n = socket.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..n], expected.as_bytes());
+    }
+    assert!(activate(dir.path(), Launch::Background).unwrap().is_none());
+    assert_eq!(
+        socket.recv(&mut buf).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
 }
 
 fn path() -> PathBuf {
-    config_home().join("mako").join("config.toml")
+    config_home().join(crate::channel::SLUG).join("config.toml")
 }
 
 pub(crate) fn config_home() -> PathBuf {
@@ -566,10 +659,101 @@ mod tests {
     use super::*;
 
     #[test]
+    fn package_profile_survives_resize_and_two_restarts() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../packaging/tests/profile.json")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut text = String::from("language = 'ru'\nsettings_width = 640\n");
+        for (k, v) in fixture["config"].as_object().unwrap() {
+            text.push_str(&format!("{k} = {v}\n"));
+        }
+        fs::write(&path, text).unwrap();
+        let mut prefs = Settings::read(&path).unwrap().0;
+        assert_eq!(prefs.settings_width, 640);
+        prefs.settings_width = 713;
+        for _ in 0..2 {
+            prefs.write(&path).unwrap();
+            prefs = Settings::read(&path).unwrap().0;
+            assert_eq!(prefs.settings_width, 713);
+            assert_eq!(prefs.language, "ru");
+            assert!(!prefs.autostart && !prefs.lock_window_size && !prefs.tray_animations);
+            assert_eq!(prefs.favorites, ["bear-girl", "builtin.lion-girl"]);
+        }
+    }
+
+    #[test]
     fn defaults_use_ninety_nine_pixels_at_full_proportions() {
         let settings = Settings::default();
         assert_eq!((settings.width, settings.height), (100, 100));
         assert_eq!(settings.size_px(), 99.0);
+    }
+
+    #[test]
+    fn general_reset_keeps_autostart_city_favorites_and_dev_settings() {
+        let mut prefs = Settings::from_config("input_mode = 'background'\nprecipitation = 'auto'\nautostart = false\nfavorites = 'cat,dog'\nsettings_width = 777");
+        prefs.weather_location = Some(Location {
+            id: 1,
+            name: "Delft".into(),
+            country: "NL".into(),
+            admin1: None,
+            latitude: 52.0,
+            longitude: 4.3,
+        });
+        prefs.reset_general();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        prefs.write(&path).unwrap();
+        let (reloaded, _) = Settings::read(&path).unwrap();
+        assert_eq!(reloaded, prefs);
+        assert_eq!(prefs.input_mode, InputMode::Main);
+        assert_eq!(prefs.precipitation, PrecipitationMode::On);
+        assert!(!prefs.autostart && prefs.weather_location.is_some());
+        assert_eq!(prefs.favorites, ["cat", "dog"]);
+        assert_eq!(prefs.settings_width, 777);
+    }
+
+    #[test]
+    fn broken_links_and_newly_created_files_are_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::os::unix::fs::symlink("missing.toml", &path).unwrap();
+        assert!(Settings::read(&path).is_err());
+        assert!(Settings::default().write(&path).is_err());
+        assert!(path.is_symlink());
+        let entry = dir.path().join("autostart.desktop");
+        std::os::unix::fs::symlink("missing.desktop", &entry).unwrap();
+        assert!(update_entry(&entry, "test", true, false).is_err());
+        assert!(entry.is_symlink());
+
+        let new_path = dir.path().join("other.toml");
+        let temporary = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        fs::write(&new_path, "autostart = false").unwrap();
+        assert!(persist_file(temporary, &new_path, false).is_err());
+        assert_eq!(fs::read_to_string(new_path).unwrap(), "autostart = false");
+    }
+
+    #[test]
+    fn editing_preserves_toml_comments_unknown_fields_and_opt_outs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "autostart = false # off\ntray_animations = false # off\nfavorites = 'cat,dog' # pets\n[custom]\nname = 'a # b'\n").unwrap();
+        let (mut prefs, _) = Settings::read(&path).unwrap();
+        assert!(!prefs.autostart && !prefs.tray_animations);
+        assert_eq!(prefs.favorites, ["cat", "dog"]);
+        prefs.theme = ThemePref::Dark;
+        prefs.write(&path).unwrap();
+        let (reloaded, doc) = Settings::read(&path).unwrap();
+        let doc = doc.unwrap();
+        assert_eq!(reloaded, prefs);
+        assert_eq!(doc["custom"]["name"].as_str(), Some("a # b"));
+        assert!(doc.to_string().contains("false # off"));
+        for malformed in ["autostart = ", "autostart = 1", "favorites = ['cat']"] {
+            fs::write(&path, malformed).unwrap();
+            assert!(Settings::read(&path).is_err());
+            assert!(prefs.write(&path).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), malformed);
+        }
     }
 
     #[test]
@@ -639,12 +823,14 @@ thickness=80
 }
 
 pub fn autostart_path() -> PathBuf {
-    desktop_config_home().join("autostart/io.github.yrmuq.mako.desktop")
+    desktop_config_home()
+        .join("autostart")
+        .join(format!("{}.desktop", crate::channel::ID))
 }
 
 fn launch_command() -> std::io::Result<String> {
     if std::env::var_os("FLATPAK_ID").is_some() {
-        return Ok("flatpak run io.github.yrmuq.mako".into());
+        return Ok(format!("flatpak run {}", crate::channel::ID));
     }
     let exe = match std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
         Some(path) => PathBuf::from(path),
@@ -669,22 +855,138 @@ fn launch_command() -> std::io::Result<String> {
     Ok(format!("\"{quoted}\""))
 }
 
-pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result<()> {
-    if !enabled {
-        return match fs::remove_file(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            result => result,
+pub fn apply_autostart(enabled: bool, explicit: bool) -> Result<bool, Fault> {
+    let result = launch_command()
+        .and_then(|command| update_entry(&autostart_path(), &command, enabled, explicit));
+    result.map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            Fault::new("MAKO-UI-0012", "Another installation owns KDE autostart")
+        } else {
+            Fault::new(
+                "MAKO-UI-0010",
+                format!("Could not update KDE autostart: {error}"),
+            )
+        }
+    })
+}
+
+fn update_entry(path: &Path, command: &str, enabled: bool, explicit: bool) -> io::Result<bool> {
+    let source = match fs::read_to_string(path) {
+        Ok(source) => Some(source),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => None,
+        Err(e) => return Err(e),
+    };
+    let id = crate::channel::ID;
+    let name = crate::channel::NAME;
+    let entry = if let Some(text) = &source {
+        let field = |key| ini_value(text, "Desktop Entry", key);
+        let exec = field("Exec").unwrap_or_default();
+        let executable = exec.strip_suffix(" --background").unwrap_or(exec);
+        let flatpak = format!("flatpak run {id}");
+        let ours = executable == command
+            || (command != flatpak
+                && field("Icon") == Some(id)
+                && executable.starts_with("\"/")
+                && executable.ends_with('"'));
+        if !ours {
+            if explicit && enabled {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            return Ok(false);
+        }
+        let disabled = |key| match key {
+            "Hidden" | "X-KDE-autostart-disabled" => field(key) == Some("true"),
+            "X-GNOME-Autostart-enabled" => field(key) == Some("false"),
+            _ => false,
         };
-    }
-    let command = launch_command()?;
-    let entry = format!("[Desktop Entry]\nType=Application\nName=mako\nExec={command}\nIcon=io.github.yrmuq.mako\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n");
-    if fs::read_to_string(path).is_ok_and(|s| s == entry) {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, entry)
+        if !explicit
+            && [
+                "Hidden",
+                "X-KDE-autostart-disabled",
+                "X-GNOME-Autostart-enabled",
+            ]
+            .into_iter()
+            .any(disabled)
+        {
+            return Ok(false);
+        }
+        if !enabled {
+            if explicit {
+                fs::remove_file(path)?;
+            }
+            return Ok(false);
+        }
+        if !explicit && executable == command {
+            return Ok(true);
+        }
+        let mut inside = false;
+        let mut updated = String::new();
+        for line in text.lines() {
+            if line.trim().starts_with('[') {
+                inside = line.trim() == "[Desktop Entry]";
+            }
+            if inside {
+                if let Some((key, _)) = line.split_once('=') {
+                    if key.trim() == "Exec" {
+                        updated.push_str(&format!("Exec={command} --background\n"));
+                        continue;
+                    }
+                    if explicit && disabled(key.trim()) {
+                        continue;
+                    }
+                }
+            }
+            updated.push_str(line);
+            updated.push('\n');
+        }
+        updated
+    } else if enabled {
+        format!("[Desktop Entry]\nType=Application\nName={name}\nExec={command} --background\nIcon={id}\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n")
+    } else {
+        return Ok(false);
+    };
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Invalid autostart path"))?;
+    fs::create_dir_all(parent)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(entry.as_bytes())?;
+    temporary.as_file().sync_all()?;
+    persist_file(temporary, path, source.is_some())?;
+    Ok(true)
+}
+
+#[test]
+fn kde_opt_out_and_package_ownership_survive_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.desktop");
+    let app = "\"/old/mako.AppImage\"";
+    let moved = "\"/new/mako.AppImage\"";
+    let flatpak = format!("flatpak run {}", crate::channel::ID);
+    assert!(update_entry(&path, app, true, false).unwrap());
+    let hidden = fs::read_to_string(&path).unwrap() + "Hidden=true\nComment=local\n";
+    fs::write(&path, &hidden).unwrap();
+    assert!(!update_entry(&path, moved, true, false).unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), hidden);
+    assert!(update_entry(&path, app, true, true).unwrap());
+    assert!(update_entry(&path, moved, true, false).unwrap());
+    let updated = fs::read_to_string(&path).unwrap();
+    assert!(updated.contains(moved) && updated.contains("Comment=local"));
+    assert!(!updated.contains("Hidden=true"));
+    assert!(!update_entry(&path, &flatpak, true, false).unwrap());
+    assert_eq!(
+        update_entry(&path, &flatpak, true, true)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert!(!update_entry(&path, &flatpak, false, true).unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), updated);
+    assert!(!update_entry(&path, moved, false, true).unwrap());
+    assert!(update_entry(&path, &flatpak, true, false).unwrap());
+    assert!(!update_entry(&path, app, true, false).unwrap());
+    assert!(!update_entry(&path, app, false, true).unwrap());
+    assert!(fs::read_to_string(&path).unwrap().contains(&flatpak));
 }
 
 pub fn home() -> PathBuf {

@@ -505,7 +505,7 @@ fn chibi_dir() -> PathBuf {
     } else {
         home_data()
     };
-    root.join("mako").join("chibis")
+    root.join(crate::channel::SLUG).join("chibis")
 }
 
 fn home_data() -> PathBuf {
@@ -861,14 +861,73 @@ fn assemble(
         names.insert(bone.name.clone(), index);
     }
     let visible = |key: &str| images.get(key).is_some_and(|sprite| !sprite.is_blank());
-    if !parsed.bones.iter().any(|bone| visible(&bone.image))
-        && !anims.iter().flat_map(|anim| &anim.image).any(|track| {
-            names.contains_key(&track.bone)
-                && track
-                    .samples
-                    .iter()
-                    .any(|sample| visible(sample.value.strip_suffix('?').unwrap_or(&sample.value)))
-        })
+    let playable = |name: &str| {
+        matches!(
+            name,
+            "idle"
+                | "walk"
+                | "fall"
+                | "drag"
+                | "sit"
+                | "climb"
+                | "parachute"
+                | "talk"
+                | "listen"
+                | "pack-snow"
+                | "throw-snow"
+                | "sculpt"
+                | "sculpt-middle"
+                | "sculpt-top"
+                | "open-gift"
+                | "water-tree"
+                | "decorate-tree"
+                | "eat-candy"
+                | "carry-tree"
+                | "parry-snow"
+                | "hide-snow"
+                | "snow-cannon"
+                | "pull-sled"
+                | "ride-sled"
+                | "wall-recover"
+                | "ramp-wave"
+                | "scuffle"
+        )
+    };
+    let visible_in_clip = |anim: &Anim| {
+        let mut overridden = std::collections::HashSet::new();
+        for track in anim.image.iter().rev() {
+            let Some(&index) = names.get(&track.bone) else {
+                continue;
+            };
+            if !overridden.insert(index) {
+                continue;
+            }
+            if track.samples.iter().enumerate().any(|(i, sample)| {
+                if i > 0 && sample.t >= anim.length {
+                    return false;
+                }
+                match sample.value.strip_suffix('?') {
+                    Some(key) if !images.contains_key(key) => visible(&parsed.bones[index].image),
+                    Some(key) => visible(key),
+                    None => visible(&sample.value),
+                }
+            }) {
+                return true;
+            }
+        }
+        parsed
+            .bones
+            .iter()
+            .enumerate()
+            .any(|(index, bone)| !overridden.contains(&index) && visible(&bone.image))
+    };
+    let default_pose_visible = anims.iter().all(|a| a.name != "idle")
+        && parsed.bones.iter().any(|bone| visible(&bone.image));
+    if !default_pose_visible
+        && !anims
+            .iter()
+            .filter(|anim| playable(&anim.name))
+            .any(visible_in_clip)
     {
         return Err(Fault::new(
             "MAKO-PACK-0012",
@@ -1486,6 +1545,19 @@ mod tests {
         assert_eq!(&pixmap.data()[..4], &[128, 0, 0, 128]);
         assert_eq!(budget, 4);
         assert!(decode_with_budget(&bytes, &mut budget).is_err());
+    }
+
+    #[test]
+    fn only_a_playable_image_track_can_supply_the_whole_character() {
+        for (animation, accepted) in [("unused", false), ("idle", true), ("walk", true)] {
+            let anima = format!("anim {animation} 1\nimage head 0 mark\n");
+            let bytes = zip(&[
+                ("heart", b"name = kit"),
+                ("creature/mark.png", &png()),
+                ("anima", anima.as_bytes()),
+            ]);
+            assert_eq!(Pack::from_bytes("kit", &bytes).is_ok(), accepted);
+        }
     }
 
     #[test]

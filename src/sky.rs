@@ -362,6 +362,12 @@ impl Sky {
             .map(|image| (image.x, 0, &image.art))
     }
 
+    pub(crate) fn star_image(&self) -> Option<(i32, i32, &OverlayImage)> {
+        self.star
+            .zip(self.star_art.as_ref())
+            .map(|(star, art)| at(star, art, self.scale as f32))
+    }
+
     pub fn images(&self) -> impl Iterator<Item = (i32, i32, &OverlayImage)> + Clone {
         let scale = self.scale as f32;
         let trails = self
@@ -396,14 +402,7 @@ impl Sky {
                     art,
                 )
             });
-        trails
-            .chain(
-                self.star
-                    .zip(self.star_art.as_ref())
-                    .map(|(star, art)| at(star, art, scale)),
-            )
-            .chain(arm)
-            .chain(rift)
+        trails.chain(self.star_image()).chain(arm).chain(rift)
     }
 }
 

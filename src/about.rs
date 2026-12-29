@@ -11,23 +11,82 @@ pub struct Part {
 }
 
 pub fn parts() -> Vec<Part> {
-    include_str!("../README.md")
-        .lines()
-        .skip_while(|line| *line != "## License & Attribution")
-        .filter_map(|line| {
-            let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
-            if cells.len() != 4 {
-                return None;
-            }
-            let (upstream, url) = cells[1].strip_prefix('[')?.split_once("](")?;
-            Some(Part {
-                name: cells[0].replace('`', ""),
-                upstream: upstream.into(),
-                detail: cells[3].replace('`', ""),
-                url: url.strip_suffix(')')?.into(),
-            })
-        })
-        .collect()
+    [
+        (
+            "iced",
+            "iced-rs/iced",
+            "Interface and window management.",
+            "https://github.com/iced-rs/iced",
+        ),
+        (
+            "iced_tiny_skia",
+            "iced-rs/iced",
+            "Text clipping in scrollable menus.",
+            "https://github.com/iced-rs/iced",
+        ),
+        (
+            "iced_winit",
+            "iced-rs/iced",
+            "Synchronous window resizing on Wayland.",
+            "https://github.com/iced-rs/iced",
+        ),
+        (
+            "iced_exwlshell",
+            "waycrate/exwlshelleventloop",
+            "Wayland tray panel.",
+            "https://github.com/waycrate/exwlshelleventloop",
+        ),
+        (
+            "softbuffer",
+            "rust-windowing/softbuffer",
+            "Wayland buffers with transparency.",
+            "https://github.com/rust-windowing/softbuffer",
+        ),
+        (
+            "ksni",
+            "iovxw/ksni",
+            "StatusNotifier tray icon.",
+            "https://github.com/iovxw/ksni",
+        ),
+        (
+            "smithay-client-toolkit",
+            "Smithay/client-toolkit",
+            "Wayland layer-shell host.",
+            "https://github.com/Smithay/client-toolkit",
+        ),
+        (
+            "x11rb",
+            "psychon/x11rb",
+            "X11 host.",
+            "https://github.com/psychon/x11rb",
+        ),
+        (
+            "tiny-skia",
+            "linebender/tiny-skia",
+            "CPU drawing.",
+            "https://github.com/linebender/tiny-skia",
+        ),
+        (
+            "Breeze",
+            "KDE/breeze-icons",
+            "Tray panel controls.",
+            "https://github.com/KDE/breeze-icons",
+        ),
+        (
+            "Weather data",
+            "Open-Meteo",
+            "City suggestions and current precipitation.",
+            "https://open-meteo.com/",
+        ),
+    ]
+    .into_iter()
+    .map(|(name, upstream, detail, url)| Part {
+        name: name.into(),
+        upstream: upstream.into(),
+        detail: detail.into(),
+        url: url.into(),
+    })
+    .collect()
 }
 
 #[derive(Default)]
@@ -57,6 +116,22 @@ impl LogoTaps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readme_documents_all_application_components() {
+        let readme =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md")).unwrap();
+        for part in parts() {
+            let link = format!("[{}]({})", part.upstream, part.url);
+            assert!(
+                readme.lines().any(|line| line.contains(&part.name)
+                    && line.contains(&link)
+                    && line.contains(&part.detail)),
+                "{}",
+                part.name
+            );
+        }
+    }
 
     #[test]
     fn five_quick_logo_taps_toggle_and_a_pause_restarts_the_count() {

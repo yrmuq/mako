@@ -515,7 +515,7 @@ impl Visitors {
         })
     }
 
-    fn ufo_image(&self) -> Option<(i32, i32, &OverlayImage)> {
+    pub(crate) fn ufo_image(&self) -> Option<(i32, i32, &OverlayImage)> {
         let Scene::Ufo {
             x, height, flight, ..
         } = self.scene?
@@ -529,7 +529,7 @@ impl Visitors {
         ))
     }
 
-    fn santa_image(&self) -> Option<(i32, i32, &OverlayImage)> {
+    pub(crate) fn santa_image(&self) -> Option<(i32, i32, &OverlayImage)> {
         let Scene::Santa { x, age, passenger } = self.scene? else {
             return None;
         };

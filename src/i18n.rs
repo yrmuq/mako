@@ -64,6 +64,9 @@ impl Catalog {
     pub fn fault(&self, error: &crate::Fault) -> String {
         let id = match error.code {
             "MAKO-CFG-0001" | "MAKO-CFG-0002" | "MAKO-CFG-0003" | "MAKO-CFG-0004" => 163,
+            "MAKO-CFG-0005" | "MAKO-CFG-0007" | "MAKO-CFG-0008" => 170,
+            "MAKO-UI-0010" => 139,
+            "MAKO-UI-0012" => 172,
             "MAKO-UI-0005" => 164,
             "MAKO-UI-0002" => 165,
             "MAKO-IMPORT-0001" => 83,
@@ -105,6 +108,41 @@ pub struct Language {
     pub code: String,
     pub label: String,
     data: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub code: String,
+    label: String,
+}
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+pub fn choices(languages: &[Language], system: String) -> Vec<Choice> {
+    let mut list = vec![Choice {
+        code: "system".to_string(),
+        label: system.clone(),
+    }];
+    for language in languages {
+        let duplicate = language.label == system
+            || languages
+                .iter()
+                .any(|other| other.label == language.label && other.code != language.code);
+        let label = if duplicate {
+            format!("{} ({})", language.label, language.code)
+        } else {
+            language.label.clone()
+        };
+        list.push(Choice {
+            code: language.code.clone(),
+            label,
+        });
+    }
+    list
 }
 
 pub fn valid_code(code: &str) -> bool {
@@ -315,6 +353,22 @@ mod tests {
         for part in parts {
             assert_ne!(catalog.by_original(&part.detail), part.detail);
         }
+    }
+
+    #[test]
+    fn repeated_language_names_have_distinct_codes_and_labels() {
+        let mut languages = Vec::new();
+        for code in ["pt-br", "pt-pt"] {
+            add_language(
+                &mut languages,
+                format!("; code = {code}\n; name = Português\n"),
+                "",
+            );
+        }
+        let list = choices(&languages, "System".into());
+        assert_eq!(list[1].to_string(), "Português (pt-br)");
+        assert_eq!(list[2].to_string(), "Português (pt-pt)");
+        assert_eq!(Catalog::load(&languages, &list[2].code).code, "pt-pt");
     }
 
     #[test]

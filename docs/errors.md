@@ -8,6 +8,10 @@
 | `MAKO-CFG-0004` | The configuration file could not be replaced. |
 | `MAKO-CFG-0005` | An existing preferences file could not be read. |
 | `MAKO-CFG-0006` | The instance activation socket could not be created or contacted. |
+| `MAKO-CFG-0007` | The preferences file is not valid TOML. It was left unchanged. |
+| `MAKO-CFG-0008` | An existing preference has an invalid value or type. The original file was kept. |
+| `MAKO-CLI-0001` | The requested startup option is unknown. |
+| `MAKO-CLI-0002` | More than one startup option was supplied. |
 | `MAKO-IMPORT-0001` | The selected ZIP could not be opened or read. |
 | `MAKO-IMPORT-0002` | The selected ZIP exceeds the archive size limit. |
 | `MAKO-IMPORT-0003` | The custom ZIP could not be installed. |
@@ -36,6 +40,7 @@
 | `MAKO-UI-0009` | The scene thread stopped unexpectedly. |
 | `MAKO-UI-0010` | KDE autostart could not be created, updated or removed. |
 | `MAKO-UI-0011` | The runtime for desktop portal events could not start. |
+| `MAKO-UI-0012` | An existing KDE autostart entry belongs to a different installation. |
 | `MAKO-UPDATE-0001` | The request for the latest GitHub release failed. |
 | `MAKO-UPDATE-0002` | Could not read the GitHub release response. |
 | `MAKO-UPDATE-0003` | GitHub returned an invalid release response. |
@@ -61,6 +66,7 @@
 | `MAKO-WORLD-0002` | The scene could not be saved. |
 | `MAKO-WORLD-0003` | The scene save lock could not be acquired. |
 | `MAKO-WORLD-0004` | The damaged scene could not be backed up. |
+| `MAKO-WORLD-0005` | The scene contained invalid objects or attachments. A backup was saved before repair. |
 | `MAKO-X11-0001` | An X11 protocol request failed. |
 | `MAKO-X11-0002` | The X11 screen has no suitable 32-bit color visual. |
 | `MAKO-X11-0003` | The X11 input region could not be updated. |

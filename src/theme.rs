@@ -101,7 +101,7 @@ pub fn parse_qt_font(value: &str) -> Option<UiFont> {
     let qt_weight = parts
         .get(4)
         .and_then(|s| s.trim().parse::<i32>().ok())
-        .unwrap_or(50);
+        .unwrap_or(if parts.len() >= 16 { 400 } else { 50 });
     let size_px = if point > 0.0 {
         point * 96.0 / 72.0
     } else if pixel > 0.0 {
@@ -112,7 +112,11 @@ pub fn parse_qt_font(value: &str) -> Option<UiFont> {
     Some(UiFont {
         family: family.to_string(),
         size_px,
-        weight: qt_weight_to_css(qt_weight),
+        weight: if parts.len() >= 16 || qt_weight > 99 {
+            qt_weight.clamp(1, 1000)
+        } else {
+            qt_weight_to_css(qt_weight)
+        },
     })
 }
 
@@ -168,19 +172,18 @@ pub struct UiPalette {
 
 impl UiPalette {
     fn builtin(dark: bool) -> Self {
-        // Breeze Dark / Breeze Light from the current Plasma Breeze color schemes.
         if dark {
             Self::from_parts(
-                Rgb::new(32, 35, 38),
+                Rgb::new(32, 32, 32),
                 Rgb::new(252, 252, 252),
-                Rgb::new(41, 44, 48),
+                Rgb::new(44, 44, 44),
                 Rgb::new(161, 169, 177),
                 Rgb::new(61, 174, 233),
                 Rgb::new(252, 252, 252),
             )
         } else {
             Self::from_parts(
-                Rgb::new(239, 240, 241),
+                Rgb::new(242, 242, 242),
                 Rgb::new(35, 38, 41),
                 Rgb::new(252, 252, 252),
                 Rgb::new(112, 125, 138),
@@ -211,6 +214,23 @@ impl UiPalette {
             accent_text,
             frame,
             outline,
+        }
+    }
+
+    fn normalize_background(&mut self, manual: bool) {
+        let white = Rgb::new(255, 255, 255);
+        let black = Rgb::new(0, 0, 0);
+        if !manual && [(black, white), (white, black)].contains(&(self.window, self.text)) {
+            return;
+        }
+        let dark = self.window.is_dark();
+        let gray = if dark { 32 } else { 242 };
+        let w = self.window;
+        let spread = w.r.max(w.g).max(w.b) - w.r.min(w.g).min(w.b);
+        if manual || (dark && spread > 0) || (!dark && (spread > 4 || !(230..=250).contains(&w.r)))
+        {
+            self.window = Rgb::new(gray, gray, gray);
+            self.frame = mix(self.window, self.text, 0.20);
         }
     }
 
@@ -302,6 +322,7 @@ fn palette_from_globals(
         }
         colors.apply_text(text);
     }
+    colors.normalize_background(matches!(choice, "dark" | "light"));
     colors
 }
 
@@ -460,6 +481,10 @@ mod tests {
 
     #[test]
     fn qt_font_uses_point_size_and_normal_weight() {
+        for weight in [100, 400, 700] {
+            let value = format!("Noto Sans,10,-1,5,{weight},0,0,0,0,0,0,0,0,0,0,1,Regular");
+            assert_eq!(parse_qt_font(&value).unwrap().weight, weight);
+        }
         let text = "[General]\nfont=Noto Sans,10,-1,5,50,0,0,0,0,0,Regular\n";
         let font = font_from_kdeglobals(text).unwrap();
         assert_eq!(font.family, "Noto Sans");
@@ -472,9 +497,25 @@ mod tests {
     }
 
     #[test]
+    fn neutral_surfaces_keep_accents_and_high_contrast() {
+        let mut palette = UiPalette::builtin(true);
+        palette.window = Rgb::new(20, 25, 30);
+        let accent = palette.accent;
+        palette.normalize_background(false);
+        assert_eq!(palette.window, Rgb::new(32, 32, 32));
+        assert_eq!(palette.accent, accent);
+        palette.window = Rgb::new(255, 255, 255);
+        palette.text = Rgb::new(0, 0, 0);
+        palette.normalize_background(false);
+        assert_eq!(palette.window, Rgb::new(255, 255, 255));
+        palette.normalize_background(true);
+        assert_eq!(palette.window, Rgb::new(242, 242, 242));
+    }
+
+    #[test]
     fn outline_darkens_the_accent_the_breeze_way() {
         let light = UiPalette::builtin(false);
-        assert_eq!(light.frame, Rgb::new(198, 200, 201));
+        assert_eq!(light.frame, Rgb::new(201, 201, 202));
         assert_eq!(light.outline, Rgb::new(57, 154, 204));
         let text = "[Colors:Window]\nBackgroundNormal=239,240,241\nForegroundNormal=35,38,41\n[Colors:Button]\nBackgroundNormal=252,252,252\nDecorationFocus=61,174,233\n[General]\nAccentColor=10,20,30\n";
         let mut colors = UiPalette::builtin(false);

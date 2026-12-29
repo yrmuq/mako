@@ -1,7 +1,10 @@
 # Map
 
+- `desktop/cargo/` in `yrmuq/.github` handles packaging, upgrade checks and profile isolation. The project selects it with `desktop.package_layout` in `.github/project.yml`.
+- `src/channel.rs` — stable and development display names, launcher IDs and storage names.
+- `src/lib.rs` — launch arguments and native desktop session selection.
 - `src/sim.rs` — pet activity, floor and screen edges. No display code.
-- `src/pack.rs` and `resources/` — built-in packs and their artwork, ZIP import and removal, and the archive format (`heart`, `body`, `anima`, `creature`, `pocket`). Bear girl supplies the fallback skeleton and animations.
+- `src/pack.rs` and `resources/` — built-in packs and their artwork, ZIP import and removal, and the archive format (`heart`, `body`, `anima`, `creature`, `pocket`). Bear girl supplies the fallback skeleton and animations. The built-in rig lives in `resources/bear-girl/builtin-body`.
 - `src/draw.rs` — draws the skeleton, builds face thumbnails and picks body parts using their rendered transforms.
 - `src/props.rs` — ceiling exit artwork and snow object artwork.
 - `src/season.rs` — local and preview dates, seasons, autumn rain scheduling and precipitation drawing.
@@ -15,17 +18,17 @@
 - `src/lion.rs` — lion encounters, temporary holds and tosses.
 - `src/combat.rs` — dust-cloud scuffles and Bob’s laser volleys.
 - `src/visitors.rs`, `src/visitor_art.rs` and `src/visitors/` — Santa and UFO visits, visitor artwork, and presents and rewards from Santa’s bag.
-- `src/world.rs` — ordinary scene save, temporary test scene, chibi rosters, Bob’s unlock and persistent props.
+- `src/world.rs` — scene backups and repair, temporary test scene, chibi rosters, Bob’s unlock and persistent props.
 - `src/snowman.rs` — snowman drag speed and fragments.
 - `src/rag.rs` — suspended and free ragdoll motion, joint limits and landing pose.
 - `src/i18n.rs` — `languages/*.ini` discovery, system locale matching and English fallback.
-- `src/config.rs` — XDG preferences, single-instance activation and host desktop configuration paths.
+- `src/config.rs` — XDG preferences via `toml_edit`, single-instance activation and KDE autostart ownership.
 - `src/theme.rs` and `src/theme/portal.rs` — KDE colors and fonts for settings and the tray panel.
-- `src/about.rs` and `src/updates.rs` — attribution, Dev activation, GitHub release checks against the stable base and portal links.
+- `src/about.rs` and `src/updates.rs` — the application component list and permitted portal links, Dev activation and GitHub release checks against the stable base. A test compares the list to the README attribution table.
 - `src/desktop.rs` and `src/desktop/ui.rs` — tray, quick panel, preferences and ZIP import.
 - `src/desktop/layer.rs`, `shell.rs`, `motion.rs` and `viewport.rs` — layer-shell and native tray windows, output placement, animation and input regions.
 - `src/icons.rs` — desktop icon themes, Flatpak host symlinks, icon sources and symbolic tint detection.
-- `src/place.rs` and `ui/place.js` — per-output work areas and fullscreen tracking on KWin.
+- `src/place.rs` and `ui/place.js` — KWin connection retries, per-output work areas and fullscreen tracking.
 - `src/game.rs` — live chibi instances, pointer routing and swept body collisions.
 - `src/app.rs` — pointer gestures and geometry for one chibi.
 - `src/host_wayland.rs` — one anchored KWin layer, input limited to interactive chibis and props, shared-memory buffer.
@@ -33,8 +36,9 @@
 - `src/x11_input.rs` — EWMH/RandR fullscreen detection and X Shape input regions.
 - `packaging/appimage/` — `x86_64` AppImage packaging, update metadata and native session checks.
 - `packaging/flatpak/` — x86_64 Flatpak manifest, SDK build, public key and signature checks.
-- `packaging/tests/` — native display sessions, system color changes, tray re-registration and tooltips, Plasma tray and Gear Lever upgrades.
+- `packaging/tests/` — native display sessions, system color changes, tray re-registration and tooltips, per-channel Plasma surfaces and KWin output reports.
 - `.github/project.yml`, `.github/workflows/` and `renovate.json` — desktop profile, shared checks, numbered development drafts, stable publication, signed Pages updates, Renovate and Trivy.
 - `third_party/` — patched iced and softbuffer dependencies.
 - `packaging/flatpak/io.github.yrmuq.mako.metainfo.xml` — Flatpak release history updated by the shared version writer.
 - `assets/screenshot-dark.webp` and `assets/screenshot-light.webp` — matching settings screenshots for the README.
+- `packaging/tests/profile.json` — synthetic upgrade fixture for shared package checks.

@@ -378,6 +378,50 @@ impl Panel {
         viewport::Viewport::view(self, layout, backend, panel.into())
     }
 }
+fn resize_edges(content: El<'_>, locked: bool) -> El<'_> {
+    if locked {
+        return content;
+    }
+    use iced::mouse::Interaction::*;
+    use window::Direction::*;
+    let grip = |direction, width: Length, height: Length| {
+        let cursor = match direction {
+            North | South => ResizingVertically,
+            West | East => ResizingHorizontally,
+            NorthWest | SouthEast => ResizingDiagonallyDown,
+            NorthEast | SouthWest => ResizingDiagonallyUp,
+        };
+        mouse_area(space().width(width).height(height))
+            .interaction(cursor)
+            .on_press(M::Resize(direction))
+    };
+    let edge = Length::Fixed(6.0);
+    stack![
+        content,
+        column![
+            row![
+                grip(NorthWest, edge, edge),
+                grip(North, Fill, edge),
+                grip(NorthEast, edge, edge)
+            ],
+            row![
+                grip(West, edge, Fill),
+                space().width(Fill).height(Fill),
+                grip(East, edge, Fill)
+            ]
+            .height(Fill),
+            row![
+                grip(SouthWest, edge, edge),
+                grip(South, Fill, edge),
+                grip(SouthEast, edge, edge)
+            ],
+        ]
+        .width(Fill)
+        .height(Fill)
+    ]
+    .into()
+}
+
 impl Desktop {
     pub fn view(&self, id: Id) -> El<'_> {
         if self.ui.panel == Some(id) {
@@ -425,7 +469,7 @@ impl Desktop {
             base = base.push(self.ui.action(130, Some(M::Reset)));
         }
         let Some(dialog) = &self.dialog else {
-            return base.into();
+            return resize_edges(base.into(), self.ui.config.lock_window_size);
         };
         let (body, width): (El, u32) = match dialog {
             ChibiDialog::Add => (self.add_chibi(), 548),
@@ -467,7 +511,10 @@ impl Desktop {
                 .style(|_| container::background(Color::BLACK.scale_alpha(0.35))),
         )
         .on_press(M::CloseDialog);
-        stack![base, opaque(backdrop)].into()
+        resize_edges(
+            stack![base, opaque(backdrop)].into(),
+            self.ui.config.lock_window_size,
+        )
     }
     fn field<'a>(&self, label: u32, control: impl Into<El<'a>>) -> El<'a> {
         row![
@@ -516,6 +563,7 @@ impl Desktop {
             .filter(|(k, _)| *k == n)
             .map(|(_, s)| s.clone())
             .unwrap_or_else(|| value.to_string());
+        let value = current.parse::<i32>().unwrap_or(value);
         let delta = |caption: &'static str, v| {
             button(text(caption).center().width(22))
                 .padding(6)
@@ -547,18 +595,23 @@ impl Desktop {
     }
     fn general(&self) -> El<'_> {
         let c = &self.ui.config;
-        let mut languages = vec![self.ui.tr(144)];
-        languages.extend(self.languages.iter().map(|l| l.label.clone()));
-        let index = self
-            .languages
+        let languages = i18n::choices(&self.languages, self.ui.tr(144));
+        let selected = languages
             .iter()
-            .position(|l| l.code == c.language)
-            .map_or(0, |i| i + 1);
+            .find(|l| l.code == c.language)
+            .or_else(|| languages.first())
+            .cloned();
         let mut form = column![
             self.ui.heading(112),
             self.field(
                 2,
-                Self::menu(languages, index, |i| M::Act(Action::Language(i)))
+                pick_list(languages, selected, |choice| M::Act(Action::Language(
+                    choice.code
+                )))
+                .style(menu_style)
+                .menu_style(dropdown_style)
+                .width(Fill)
+                .padding(6)
             ),
             self.field(
                 3,
@@ -590,8 +643,9 @@ impl Desktop {
         ]
         .spacing(9)
         .width(Fill);
-        if self.autostart_error {
-            form = form.push(text(format!("MAKO-UI-0010: {}", self.ui.tr(139))));
+        if let Some(error) = &self.autostart_error {
+            form =
+                form.push(text(self.ui.catalog.fault(error)).wrapping(text::Wrapping::WordOrGlyph));
         }
         let (min, max) = c.size_range_px();
         form = form
@@ -602,7 +656,14 @@ impl Desktop {
                 self.choices(&[47, 48, 49], c.input_mode as usize, |i| {
                     M::Act(Action::InputMode(i as i32))
                 }),
-            ))
+            ));
+        if c.input_mode == InputMode::Auto && !self.tracking && !self.ui.scene_unavailable {
+            form = form.push(
+                text(format!("MAKO-UI-0003 · {}", self.ui.tr(169)))
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            );
+        }
+        form = form
             .push(
                 self.field(
                     145,
@@ -801,7 +862,7 @@ impl Desktop {
         .height(cfg.logo_size as f32);
         let branding = column![
             mouse_area(logo).on_press(M::Act(Action::Logo)),
-            text("mako").font(self.ui.bold()).size(16)
+            text(crate::channel::NAME).font(self.ui.bold()).size(16)
         ]
         .align_x(Center)
         .spacing(8)
@@ -879,9 +940,13 @@ impl Desktop {
         for part in &self.parts {
             table = table
                 .push(line(
-                    text(part.name.clone())
-                        .wrapping(text::Wrapping::WordOrGlyph)
-                        .into(),
+                    text(if part.name == "Weather data" {
+                        self.ui.tr(171)
+                    } else {
+                        part.name.clone()
+                    })
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .into(),
                     Self::link(part.upstream.clone(), part.url.clone()),
                     label(self.ui.catalog.by_original(&part.detail).to_owned()).into(),
                 ))

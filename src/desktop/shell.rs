@@ -307,7 +307,7 @@ impl Layout {
                 .output
                 .map(OutputOption::GlobalName)
                 .unwrap_or_default(),
-            namespace: Some("mako-chibis".into()),
+            namespace: Some(crate::channel::PANEL.into()),
             ..Default::default()
         };
         Task::done(Message::NewLayerShell { id, settings })
@@ -326,7 +326,7 @@ impl Layout {
             },
             level: window::Level::AlwaysOnTop,
             platform_specific: window::settings::PlatformSpecific {
-                application_id: "mako-chibis".into(),
+                application_id: crate::channel::PANEL.into(),
                 ..Default::default()
             },
             ..Default::default()

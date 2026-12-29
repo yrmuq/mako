@@ -35,6 +35,7 @@ pub fn run(
     startup: Startup,
     commands: Receiver<Command>,
     fullscreen_updates: Receiver<Vec<FullscreenOutput>>,
+    tracking: impl Fn(bool),
 ) -> Result<(), Fault> {
     let conn = Connection::connect_to_env().map_err(|error| {
         Fault::new(
@@ -99,6 +100,8 @@ pub fn run(
         tv_sec: 0,
         tv_nsec: 16_000_000,
     };
+    let probe = crate::channel::DEV && std::env::var_os("MAKO_KWIN_PROBE").is_some();
+    let mut tracked = false;
     while !state.game.exit {
         let mut changed = state.game.commands() | std::mem::take(&mut state.dirty);
         if state.recreate && state.output_state.outputs().next().is_some() {
@@ -112,6 +115,15 @@ pub fn run(
         }
         if state.configured && Instant::now() >= state.panel_check {
             changed |= state.update_panel();
+        }
+        let ready = state.desktop_output().is_some();
+        if ready != tracked {
+            tracked = ready;
+            if probe && ready {
+                eprintln!("Mako KWin output ready");
+            }
+            tracking(ready);
+            changed = true;
         }
         if changed {
             let accepts_input = state.accepts_input();
@@ -151,7 +163,8 @@ fn create_layer(
     qh: &QueueHandle<Host>,
 ) -> Result<LayerSurface, Fault> {
     let surface = compositor.create_surface(qh);
-    let layer = layer_shell.create_layer_surface(qh, surface, Layer::Top, Some("mako"), None);
+    let layer =
+        layer_shell.create_layer_surface(qh, surface, Layer::Top, Some(crate::channel::SLUG), None);
     // One anchored surface. Moving it under a held pointer makes KWin drop the connection.
     layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
     layer.set_exclusive_zone(-1);
@@ -203,6 +216,10 @@ struct Host {
     fullscreen_updates: Receiver<Vec<FullscreenOutput>>,
 }
 
+fn accepts_input(mode: crate::config::InputMode, output: Option<&FullscreenOutput>) -> bool {
+    mode.accepts_input(output.is_none_or(|o| o.fullscreen))
+}
+
 impl Host {
     fn desktop_output(&self) -> Option<&FullscreenOutput> {
         let info = self.output_state.info(self.output.as_ref()?)?;
@@ -215,9 +232,7 @@ impl Host {
     }
 
     fn accepts_input(&self) -> bool {
-        self.game
-            .input_mode()
-            .accepts_input(self.desktop_output().is_some_and(|o| o.fullscreen))
+        accepts_input(self.game.input_mode(), self.desktop_output())
     }
 
     fn update_panel(&mut self) -> bool {
@@ -313,7 +328,7 @@ impl Host {
         let region = Region::new(&self.compositor)
             .expect("MAKO-WL-0003: Could not limit pointer input to the pet");
         if accepts_input {
-            for bounds in self.game.prop_input_bounds() {
+            for (bounds, _) in self.game.prop_input_bounds() {
                 let x = bounds.left().floor() as i32;
                 let y = bounds.top().floor() as i32;
                 region.add(
@@ -807,6 +822,23 @@ pub(crate) fn blit(
 #[cfg(test)]
 mod tests {
     use super::{blit, damages, PxRect};
+
+    #[test]
+    fn auto_passes_clicks_through_until_the_current_output_is_known() {
+        use crate::config::InputMode::*;
+        let mut output = super::FullscreenOutput {
+            name: "DP-1".into(),
+            x: 0,
+            y: 0,
+            fullscreen: false,
+            bottom: 40,
+        };
+        assert!(!super::accepts_input(Auto, None));
+        assert!(super::accepts_input(Main, None));
+        assert!(super::accepts_input(Auto, Some(&output)));
+        output.fullscreen = true;
+        assert!(!super::accepts_input(Auto, Some(&output)));
+    }
 
     #[test]
     fn clears_only_old_contents_of_the_selected_buffer() {

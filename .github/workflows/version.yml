@@ -18,6 +18,11 @@ jobs:
           repository: yrmuq/.github
           ref: main
           path: shared-ci
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ci/
+            /desktop/runtime.json
+            !**/*.[eE][nN][vV]*
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}

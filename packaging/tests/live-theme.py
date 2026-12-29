@@ -70,7 +70,7 @@ async def main():
                     continue
                 if visible:
                     image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
-                    background = (32, 35, 38) if dark else (239, 240, 241)
+                    background = (32, 32, 32) if dark else (239, 240, 241)
                     if not any(rgb == background and n >= 1000 for n, rgb in image.getcolors(100000)):
                         continue
                 print(f"Verified dark={dark}, panel open={visible}")
@@ -79,7 +79,7 @@ async def main():
 
         await verify(False, False)
         tooltip = await item.get_tool_tip()
-        assert tooltip[2] == "mako" and tooltip[3], tooltip[2:]
+        assert tooltip[2] == "mako dev" and tooltip[3], tooltip[2:]
         watcher.item = asyncio.get_running_loop().create_future()
         await bus.release_name("org.kde.StatusNotifierWatcher")
         await asyncio.sleep(.25)

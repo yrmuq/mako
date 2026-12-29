@@ -16,7 +16,12 @@ case "$ARCH" in
     *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 cd "$ROOT"
-cargo build --locked --release
+case "${CHANNEL:-test}" in
+    stable) cargo build --locked --release --features stable ;;
+    test) cargo build --locked --release ;;
+    *) exit 1 ;;
+esac
+export CHANNEL=${CHANNEL:-test}
 BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/mako"
 test -x "$BIN"
 
@@ -58,11 +63,9 @@ done
 
 cp "$PACK/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
-cp "$ROOT/packaging/io.github.yrmuq.mako.desktop" "$APPDIR/mako.desktop"
-cp "$APPDIR/mako.desktop" "$APPDIR/usr/share/applications/io.github.yrmuq.mako.desktop"
 cp "$ROOT/resources/icon.svg" "$APPDIR/mako.svg"
 rsvg-convert -w 256 -h 256 "$APPDIR/mako.svg" -o "$APPDIR/mako.png"
 cp "$APPDIR/mako.png" "$APPDIR/.DirIcon"
-cp "$APPDIR/mako.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/mako.svg"
 
+python3 shared-ci/desktop/cargo/package.py appimage "$CHANNEL" "$APPDIR"
 sh shared-ci/desktop/appimage.sh "$APPDIR"

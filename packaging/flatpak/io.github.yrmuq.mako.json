@@ -28,7 +28,7 @@
     "name": "mako",
     "buildsystem": "simple",
     "build-commands": [
-      "cargo build --offline --locked --release",
+      "cargo build --offline --locked --release --features stable",
       "install -Dm755 target/release/mako /app/bin/mako",
       "install -Dm644 packaging/io.github.yrmuq.mako.desktop /app/share/applications/io.github.yrmuq.mako.desktop",
       "sed -i 's/Icon=mako/Icon=io.github.yrmuq.mako/' /app/share/applications/io.github.yrmuq.mako.desktop",

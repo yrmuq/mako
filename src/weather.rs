@@ -125,7 +125,7 @@ impl Weather {
         if !self.enabled || query == self.query {
             return;
         }
-        self.query = query.chars().take(120).collect();
+        self.query = query.chars().take(724).collect();
         self.editing = true;
         self.matches.clear();
         self.search_revision += 1;
@@ -283,16 +283,16 @@ fn agent() -> ureq::Agent {
 }
 
 fn search(query: &str, language: &str) -> Result<Vec<Location>, Fault> {
-    let (city, country) = query
-        .split_once(',')
-        .map_or((query, ""), |(city, country)| (city.trim(), country.trim()));
+    let (city, qualifier) = query.split_once(',').unwrap_or((query, ""));
+    let city = city.trim();
+    let (region, country) = split_qualifier(qualifier);
     if city.trim().chars().count() < 2 {
         return Ok(Vec::new());
     }
-    let country_code = country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_alphabetic());
+    let country_code = is_country_code(country);
     let language = if country.is_empty() {
         language
-    } else if country
+    } else if qualifier
         .chars()
         .any(|ch| ('\u{0400}'..='\u{052f}').contains(&ch))
     {
@@ -306,7 +306,7 @@ fn search(query: &str, language: &str) -> Result<Vec<Location>, Fault> {
         .query("language", language)
         .query(
             "count",
-            if country.is_empty() || country_code {
+            if region.is_empty() && (country.is_empty() || country_code) {
                 "4"
             } else {
                 "100"
@@ -334,7 +334,16 @@ fn search(query: &str, language: &str) -> Result<Vec<Location>, Fault> {
                 format!("Could not read the Open-Meteo city response: {error}"),
             )
         })?;
-    parse_locations(&body, if country_code { "" } else { country })
+    parse_locations(&body, qualifier)
+}
+
+fn split_qualifier(qualifier: &str) -> (&str, &str) {
+    let (region, country) = qualifier.split_once(',').unwrap_or(("", qualifier));
+    (region.trim(), country.trim())
+}
+
+fn is_country_code(text: &str) -> bool {
+    text.len() == 2 && text.bytes().all(|byte| byte.is_ascii_alphabetic())
 }
 
 fn parse_locations(body: &str, qualifier: &str) -> Result<Vec<Location>, Fault> {
@@ -354,21 +363,34 @@ fn parse_locations(body: &str, qualifier: &str) -> Result<Vec<Location>, Fault> 
             format!("Invalid Open-Meteo city response: {error}"),
         )
     })?;
-    let qualifier = qualifier.to_lowercase();
-    let qualifier = qualifier.strip_prefix("the ").unwrap_or(&qualifier);
-    let matches = |text: &str| {
-        let normalized = text.to_lowercase();
-        normalized
-            .strip_prefix("the ")
-            .unwrap_or(&normalized)
-            .starts_with(qualifier)
+    let (region, country) = split_qualifier(qualifier);
+    let normalize = |text: &str| {
+        let text = text.to_lowercase();
+        text.strip_prefix("the ").unwrap_or(&text).to_owned()
     };
+    let region = normalize(region);
+    let country = normalize(country);
+    // Two-letter country codes have already been applied by the API.
+    let server_filter = is_country_code(&country);
     Ok(suggestions
         .results
         .into_iter()
         .filter_map(|item| item.location)
         .filter(Location::valid)
-        .filter(|place| matches(&place.country) || place.admin1.as_deref().is_some_and(matches))
+        .filter(|place| {
+            let in_region = |prefix: &str| {
+                place
+                    .admin1
+                    .as_deref()
+                    .is_some_and(|s| normalize(s).starts_with(prefix))
+            };
+            let in_country = server_filter || normalize(&place.country).starts_with(&country);
+            if region.is_empty() {
+                in_country || in_region(&country)
+            } else {
+                in_country && in_region(&region)
+            }
+        })
         .take(4)
         .collect())
 }
@@ -445,6 +467,22 @@ mod tests {
         ).unwrap();
         assert_eq!(places.len(), 1);
         assert_eq!(places[0].label(), "Delft, South Holland, The Netherlands");
+        let body = serde_json::json!({"results": places}).to_string();
+        let label = places[0].label();
+        for qualifier in [
+            label.split_once(',').unwrap().1,
+            "South Holland",
+            "NL",
+            "South Holland, NL",
+        ] {
+            assert_eq!(parse_locations(&body, qualifier).unwrap(), places);
+        }
+        assert!(parse_locations(&body, "North Holland, Netherlands")
+            .unwrap()
+            .is_empty());
+        assert!(parse_locations(&body, "South Holland, Belgium")
+            .unwrap()
+            .is_empty());
         assert!(parse_locations("{}", "").unwrap().is_empty());
         let mut state = Weather::new(Some(places[0].clone()), true);
         assert_eq!(state.query(), places[0].label());
