@@ -19,7 +19,7 @@ use crate::updates::{self, Status};
 use crate::visitors::{Kind as VisitorKind, LostChibi};
 use crate::weather::{self, Weather};
 use crate::{config, theme};
-use crate::{Fault, Session};
+use crate::{Fault, Launch, Session};
 use ksni::blocking::TrayMethods;
 
 mod layer;
@@ -80,7 +80,7 @@ pub(crate) enum Action {
     Imported(Option<Result<Box<Pack>, Fault>>),
     Uninstall(String),
     Uninstalled(String, Result<(), Fault>),
-    Language(usize),
+    Language(String),
     LinkOpened(Option<Fault>),
     Theme(i32),
     InputMode(i32),
@@ -99,6 +99,7 @@ pub(crate) enum Action {
     Updated(Result<Option<String>, Fault>),
     Link(String),
     HostFinished(Result<(), Fault>),
+    Tracking(bool),
 }
 
 impl std::fmt::Debug for Action {
@@ -136,6 +137,7 @@ pub(crate) enum Message {
     Zoom(u32),
     Columns(u32),
     LockSize(bool),
+    Resize(window::Direction),
     Width(u32),
     Height(u32),
     LogoSize(u32),
@@ -155,6 +157,16 @@ pub(crate) enum Message {
     SystemPalette(Option<theme::UiPalette>),
 }
 impl Message {
+    fn leaves_field(&self, settings: Option<Id>, field: u32) -> bool {
+        match self {
+            Self::Input(next, _) | Self::Change(next, _) => field != *next,
+            Self::Key(id, iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab), _)
+            | Self::Window(id, Win::Unfocused | Win::Closed) => Some(*id) == settings,
+            Self::Tab(_) => true,
+            _ => false,
+        }
+    }
+
     fn settings_only(&self, settings: Option<Id>, input: Option<u32>, dragging: bool) -> bool {
         match self {
             Message::Input(..)
@@ -168,6 +180,7 @@ impl Message {
             | Message::Height(_)
             | Message::LogoSize(_)
             | Message::LockSize(_)
+            | Message::Resize(_)
             | Message::Automatic(_)
             | Message::Autostart(_)
             | Message::Change(135 | 136 | 138, _)
@@ -201,10 +214,10 @@ impl ksni::Tray for Tray {
         }
     }
     fn id(&self) -> String {
-        "mako".into()
+        crate::channel::SLUG.into()
     }
     fn title(&self) -> String {
-        "mako".into()
+        crate::channel::NAME.into()
     }
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         self.icon.clone()
@@ -341,7 +354,8 @@ struct Desktop {
     last_blur: Option<Instant>,
     panel_focused: bool,
     last_toggle: Option<Instant>,
-    autostart_error: bool,
+    autostart_error: Option<Fault>,
+    tracking: bool,
     parts: Vec<crate::about::Part>,
 }
 impl Drop for Desktop {
@@ -403,6 +417,7 @@ impl Desktop {
                 return self.open_settings();
             }
             Action::Quit => return iced::exit(),
+            Action::Tracking(active) => self.tracking = active,
             Action::HostFinished(Err(error)) if error.code == "MAKO-WL-0002" => {
                 eprintln!("{error}");
                 self.ui.scene_unavailable = true;
@@ -540,11 +555,8 @@ impl Desktop {
                     }
                 }
             }
-            Action::Language(index) => {
-                self.ui.config.language = index
-                    .checked_sub(1)
-                    .and_then(|i| self.languages.get(i))
-                    .map_or_else(|| "system".to_owned(), |lang| lang.code.clone());
+            Action::Language(code) => {
+                self.ui.config.language = code;
                 self.ui.catalog =
                     Arc::new(Catalog::load(&self.languages, &self.ui.config.language));
                 let labels = self.tray_labels();
@@ -774,9 +786,17 @@ impl Desktop {
         if TERMINATING.load(Ordering::Relaxed) {
             return iced::exit();
         }
-        let mut activate = [0; 8];
-        if self.instance.recv(&mut activate).is_ok() && &activate == b"settings" {
-            return self.open_settings();
+        let mut activate = [0; 16];
+        if let Ok(n) = self.instance.recv(&mut activate) {
+            match &activate[..n] {
+                b"settings" => return self.update(Message::Act(Action::Configure(false))),
+                b"window" if self.ui.panel.is_none() => {
+                    self.last_toggle = None;
+                    self.last_blur = None;
+                    return self.update(Message::Act(Action::Toggle(0, 0, None)));
+                }
+                _ => {}
+            }
         }
         let mut changed = false;
         while let Ok(preview) = self.bob_rx.try_recv() {
@@ -936,7 +956,7 @@ impl Desktop {
             max_size: Some(Size::new(2200., 1800.)),
             resizable: !self.ui.config.lock_window_size,
             platform_specific: window::settings::PlatformSpecific {
-                application_id: "io.github.yrmuq.mako".into(),
+                application_id: crate::channel::ID.into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -1036,7 +1056,18 @@ impl Desktop {
             self.input.as_ref().map(|(id, _)| *id),
             self.drag.is_some(),
         );
-        let task = self.handle(msg);
+        let commit = self
+            .input
+            .as_ref()
+            .is_some_and(|(field, _)| msg.leaves_field(self.settings, *field));
+        let settings_only =
+            settings_only && !(commit && matches!(self.input, Some((126 | 127, _))));
+        let task = if commit {
+            let committed = self.handle(Message::CommitInput);
+            Task::batch([committed, self.handle(msg)])
+        } else {
+            self.handle(msg)
+        };
         if was != self.ui.panel || (!settings_only && self.ui.panel.is_some()) {
             self.publish_panel();
         }
@@ -1116,7 +1147,6 @@ impl Desktop {
                 return Task::none();
             }
             Tab(n) => {
-                let _ = self.handle(CommitInput);
                 self.tab = n;
                 self.dialog = None;
                 self.drag = None;
@@ -1153,9 +1183,8 @@ impl Desktop {
                 return Task::none();
             }
             Autostart(on) => {
-                self.autostart_error =
-                    config::apply_autostart(on, &config::autostart_path()).is_err();
-                if self.autostart_error {
+                self.autostart_error = config::apply_autostart(on, true).err();
+                if self.autostart_error.is_some() {
                     return Task::none();
                 }
                 self.ui.config.autostart = on;
@@ -1167,22 +1196,23 @@ impl Desktop {
             Zoom(value) => self.ui.config.panel_scale = config::panel_scale(value),
             Columns(value) => self.ui.config.tile_columns = value.clamp(3, 6),
             LogoSize(n) => self.ui.config.logo_size = n.clamp(32, 256),
+            Resize(direction) => {
+                if let Some(id) = self.settings.filter(|_| !self.ui.config.lock_window_size) {
+                    return window::drag_resize(id, direction);
+                }
+                return Task::none();
+            }
             LockSize(on) => self.ui.config.lock_window_size = on,
             Width(n) => self.ui.config.settings_width = n.clamp(360, 2200),
             Height(n) => self.ui.config.settings_height = n.clamp(240, 1800),
             Reset => {
                 self.input = None;
-                let cfg = &mut self.ui.config;
-                cfg.theme = ThemePref::System;
-                cfg.tiles = true;
-                cfg.panel_position = 0;
-                cfg.panel_scale = 100;
-                cfg.tile_columns = 3;
-                cfg.tray_animations = true;
-                cfg.scale = Settings::default().scale;
+                self.ui.config.reset_general();
+                self.weather.set_enabled(false);
+                let _ = self.commands.send(Command::Weather(self.weather.kind()));
                 self.apply_settings();
                 self.sync_palette();
-                return self.act(Action::Language(0));
+                return self.act(Action::Language("system".into()));
             }
             Icons => {
                 self.icons_expanded = !self.icons_expanded;
@@ -1390,8 +1420,8 @@ fn host_failure() -> Fault {
     )
 }
 
-pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
-    let Some(instance) = config::instance()? else {
+pub(crate) fn run(session: Session, launch: Launch) -> Result<(), Fault> {
+    let Some(instance) = config::instance(launch)? else {
         return Ok(());
     };
     watch_shutdown()?;
@@ -1403,18 +1433,10 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         }
         Session::Wayland => std::env::remove_var("DISPLAY"),
     }
+    let mut config = Settings::load()?;
     let (fullscreen, fullscreen_rx) = mpsc::channel();
-    let _placement = match session {
-        Session::Wayland => match crate::place::Kwin::install(fullscreen) {
-            Ok(script) => Some(script),
-            Err(error) => {
-                eprintln!("MAKO-UI-0003: KWin workspace tracking unavailable: {error}");
-                None
-            }
-        },
-        Session::X11 => None,
-    };
-    let config = Settings::load()?;
+    let _placement =
+        matches!(session, Session::Wayland).then(|| crate::place::Kwin::track(fullscreen));
     let languages = i18n::languages();
     let catalog = Catalog::load(&languages, &config.language);
 
@@ -1425,6 +1447,17 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         .map(|entry| entry.pack.clone())
         .unwrap_or_else(Pack::builtin);
     let world = crate::world::World::load(&first.id)?;
+    let autostart_error = if config.autostart {
+        match config::apply_autostart(true, false) {
+            Ok(active) => {
+                config.autostart = active;
+                None
+            }
+            Err(error) => Some(error),
+        }
+    } else {
+        None
+    };
     if world.bob_unlocked() {
         entries.push(Entry::new(pack::bob()));
     }
@@ -1458,7 +1491,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
             None
         }
     };
-    let show = open_settings || tray.is_none();
+    let show = launch == Launch::Settings || tray.is_none();
     let mut counts = HashMap::new();
     for pack in &packs {
         *counts.entry(pack.id.clone()).or_default() += 1;
@@ -1476,7 +1509,9 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
     let host = std::thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match session {
             Session::Wayland => {
-                crate::host_wayland::run(game_config, startup, game_rx, fullscreen_rx)
+                crate::host_wayland::run(game_config, startup, game_rx, fullscreen_rx, |active| {
+                    let _ = game_tx.send(Action::Tracking(active));
+                })
             }
             Session::X11 => crate::host_x11::run(game_config, startup, game_rx),
         }))
@@ -1488,8 +1523,6 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         config.precipitation == PrecipitationMode::Auto,
     );
 
-    let autostart_error =
-        config.autostart && config::apply_autostart(true, &config::autostart_path()).is_err();
     let backend = shell::backend();
     let (sender, commands_rx) = unbounded_channel();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -1500,7 +1533,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
     runtime.spawn(theme::portal::watch(sender.clone()));
     let font = theme::system_font();
     let settings = iced::Settings {
-        id: Some("io.github.yrmuq.mako".into()),
+        id: Some(crate::channel::ID.into()),
         default_text_size: font.size_px.into(),
         default_font: iced::Font {
             family: iced::font::Family::Name(Box::leak(font.family.into_boxed_str())),
@@ -1524,7 +1557,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
     if config.auto_updates {
         let _ = tx.send(Action::Check);
     }
-    if std::env::args().any(|a| a == "--window") {
+    if launch == Launch::Window {
         let _ = tx.send(Action::Toggle(0, 0, None));
     }
     let mut app = Desktop {
@@ -1580,6 +1613,7 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         panel_focused: false,
         last_toggle: None,
         autostart_error,
+        tracking: matches!(session, Session::X11),
         parts: crate::about::parts(),
     };
     app.refresh_rows();
@@ -1604,9 +1638,9 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
         .settings(settings)
         .title(|app: &Desktop, id| {
             if app.ui.panel == Some(id) {
-                "mako-chibis".to_string()
+                crate::channel::TITLE.to_string()
             } else {
-                "mako".to_string()
+                crate::channel::NAME.to_string()
             }
         })
         .subscription(Desktop::subscription)
@@ -1624,6 +1658,19 @@ pub(crate) fn run(session: Session, open_settings: bool) -> Result<(), Fault> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_in_both_directions_and_rapid_input_commit_the_previous_value() {
+        let id = Id::unique();
+        for shift in [false, true] {
+            let key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab);
+            assert!(Message::Key(id, key, shift).leaves_field(Some(id), 135));
+        }
+        assert!(Message::Input(136, "600".into()).leaves_field(Some(id), 135));
+        assert!(!Message::Input(135, "650".into()).leaves_field(Some(id), 135));
+        assert!(Message::Window(id, Win::Unfocused).leaves_field(Some(id), 135));
+        assert!(Message::Window(id, Win::Closed).leaves_field(Some(id), 136));
+    }
 
     #[test]
     fn settings_events_leave_the_pinned_panel_alone_until_its_content_changes() {

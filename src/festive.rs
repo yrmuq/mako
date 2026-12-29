@@ -701,7 +701,7 @@ impl Festive {
         }
     }
 
-    fn tree_image(&self) -> Option<(i32, i32, &OverlayImage)> {
+    pub(crate) fn tree_image(&self) -> Option<(i32, i32, &OverlayImage)> {
         let (point, (_, image)) = self.tree_at.zip(self.art.tree.as_ref())?;
         Some(image_at(point, image, self.art.scale as f32))
     }

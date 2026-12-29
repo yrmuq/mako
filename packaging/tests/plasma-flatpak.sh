@@ -1,7 +1,13 @@
 #!/bin/sh
 set -eu
 
-app=io.github.yrmuq.mako
+app=${1:-io.github.yrmuq.mako}
+slug=mako
+panel=mako-chibis
+if [ "$app" = io.github.yrmuq.mako.Devel ]; then
+    slug=mako-dev
+    panel=mako-chibis-dev
+fi
 probe=$(mktemp -d "$HOME/.mako-plasma-test.XXXXXX")
 kwin_pid=
 shell_pid=
@@ -62,11 +68,12 @@ flatpak run --command=sh "$app" -c '
     grep -H "^Theme=" "${HOST_XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals" /run/host/share/icons/Papirus/index.theme || true
     test -r /run/host/share/icons/Papirus/index.theme
 '
-flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --command=sh "$app" -ec '
+flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --env=PROFILE_SLUG="$slug" --env=MAKO_KWIN_PROBE=1 --command=sh "$app" -ec '
     XDG_CONFIG_HOME=$(mktemp -d)
     export XDG_CONFIG_HOME
-    mkdir "$XDG_CONFIG_HOME/mako"
-    printf "tray_animations = false\nautostart = false\n" > "$XDG_CONFIG_HOME/mako/config.toml"
+    export XDG_STATE_HOME="$XDG_CONFIG_HOME" XDG_DATA_HOME="$XDG_CONFIG_HOME"
+    mkdir "$XDG_CONFIG_HOME/$PROFILE_SLUG"
+    printf "tray_animations = false\nautostart = false\n" > "$XDG_CONFIG_HOME/$PROFILE_SLUG/config.toml"
     exec mako --background
 ' > "$probe/app.log" 2>&1 &
 app_pid=$!
@@ -76,17 +83,22 @@ find_item() {
         service=${item%%/*}
         object=/${item#*/}
         if dbus --dest "$service" --object-path "$object" \
-            --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem Id 2>/dev/null | grep -q "'mako'"; then
+            --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem Id 2>/dev/null | grep -q "'$slug'"; then
             return 0
         fi
     done
     return 1
 }
 wait_for 'Mako tray registration' find_item
-if grep -Fq 'MAKO-UI-0003' "$probe/app.log"; then
-    echo "KWin did not deliver the initial output geometry to Mako" >&2
-    exit 1
-fi
+check_tracking() {
+    if [ "$slug" = mako-dev ]; then
+        wait_for 'KWin output report' grep -Fq 'Mako KWin output ready' "$1"
+    elif grep -Fq 'MAKO-UI-0003' "$1"; then
+        echo "KWin did not deliver the initial output geometry to Mako" >&2
+        return 1
+    fi
+}
+check_tracking "$probe/app.log"
 wait_for 'Mako process' pgrep -x mako
 sudo timeout 18s strace -f -e trace=openat -s 256 -o "$probe/icons.log" -p "$(pgrep -n -x mako)" &
 trace_pid=$!
@@ -99,8 +111,8 @@ rendered() {
         grep -Eq 'wl_surface[^.]*\.attach\(wl_buffer' "$probe/$1"
 }
 activate
-wait_for 'layer-shell popup' grep -Eq 'zwlr_layer_shell_v1.*get_layer_surface.*mako-chibis' "$probe/app.log"
-wait_for 'desktop pet surface' grep -Eq 'get_layer_surface.*"mako"' "$probe/app.log"
+wait_for 'layer-shell popup' grep -Eq "zwlr_layer_shell_v1.*get_layer_surface.*\"$panel\"" "$probe/app.log"
+wait_for 'desktop pet surface' grep -Eq "get_layer_surface.*\"$slug\"" "$probe/app.log"
 wait_for 'non-animated panel' rendered app.log
 grep -Eq 'zwlr_layer_surface_v1.*\.set_margin\([0-9]+, [0-9]+, 0, ' "$probe/app.log"
 sleep 0.5
@@ -110,12 +122,12 @@ sleep 0.5
 offset=$(wc -l < "$probe/app.log")
 reopened() {
     tail -n "+$((offset + 1))" "$probe/app.log" > "$probe/reopened.log"
-    grep -Eq 'get_layer_surface.*mako-chibis' "$probe/reopened.log" && rendered reopened.log
+    grep -Eq "get_layer_surface.*\"$panel\"" "$probe/reopened.log" && rendered reopened.log
 }
 activate
 wait_for 'tray panel reopen' reopened
 kill -0 "$app_pid"
-test "$(grep -c 'get_layer_surface.*mako-chibis' "$probe/app.log")" -eq 2
+test "$(grep -c "get_layer_surface.*\"$panel\"" "$probe/app.log")" -eq 2
 if grep -Eq 'xdg_surface.*\.get_toplevel\(' "$probe/app.log"; then
     echo "Tray activation created a regular window" >&2
     exit 1
@@ -127,19 +139,19 @@ if grep -Eq 'wl_region.*\.add\(0, 143, 304, 1\)' "$probe/app.log"; then
 fi
 
 # Verify the default animation alongside the live scene in a fresh sandbox.
-flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --command=sh "$app" -ec '
+flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --env=PROFILE_SLUG="$slug" --env=MAKO_KWIN_PROBE=1 --command=sh "$app" -ec '
     XDG_CONFIG_HOME=$(mktemp -d)
     export XDG_CONFIG_HOME
-    mkdir "$XDG_CONFIG_HOME/mako"
-    export XDG_STATE_HOME="$XDG_CONFIG_HOME"
-    echo "autostart = false" > "$XDG_CONFIG_HOME/mako/config.toml"
+    export XDG_STATE_HOME="$XDG_CONFIG_HOME" XDG_DATA_HOME="$XDG_CONFIG_HOME"
+    mkdir "$XDG_CONFIG_HOME/$PROFILE_SLUG"
+    echo "autostart = false" > "$XDG_CONFIG_HOME/$PROFILE_SLUG/config.toml"
     exec mako --window
 ' > "$probe/animated.log" 2>&1 &
 animated_pid=$!
 wait_for 'animated tray panel' rendered animated.log
 wait_for 'first animated frame' grep -Eq 'wl_region.*\.add\(0, 143, 304, 1\)' "$probe/animated.log"
 wait_for 'full tray height' grep -Eq 'wl_region.*\.add\(0, 0, 304, 144\)' "$probe/animated.log"
-if grep -F 'MAKO-UI-0003' "$probe/animated.log"; then exit 1; fi
+check_tracking "$probe/animated.log"
 grep -Eq 'zwlr_layer_surface_v1.*\.set_size\(304, 144\)' "$probe/animated.log"
 if [ "$(grep -Ec 'zwlr_layer_surface_v1.*\.set_size\(304, 144\)' "$probe/animated.log")" -ne 1 ]; then
     echo "Tray animation resized the layer surface" >&2

@@ -1513,6 +1513,18 @@ impl WinterArt {
         }
     }
 
+    pub fn snowman_center(&self, slot: usize, position: f32) -> Option<f32> {
+        let (_, image) = self.men.get(slot)?.as_ref()?;
+        let half = image.width as f32 / 2.0;
+        Some((position - half).round() + half)
+    }
+
+    pub fn wall_center(&self, slot: usize, position: f32) -> Option<f32> {
+        let (_, image) = self.walls.get(slot)?;
+        let half = image.width as f32 / 2.0;
+        Some((position - half).round() + half)
+    }
+
     pub fn snowman_ink(
         &self,
         slot: usize,

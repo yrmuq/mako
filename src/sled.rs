@@ -752,6 +752,13 @@ impl SledScene {
         Journey::Ride(ride)
     }
 
+    pub(crate) fn rope_image(&self) -> Option<(i32, i32, &OverlayImage)> {
+        self.art
+            .rope_origin
+            .zip(self.art.rope.as_ref())
+            .map(|((x, y), (_, image))| (x, y, image))
+    }
+
     pub fn images(&self) -> impl Iterator<Item = (i32, i32, &OverlayImage)> + Clone {
         let s = self.art.scale as f32;
         let at = move |x: f32, y: f32, image: &OverlayImage| {
@@ -768,11 +775,7 @@ impl SledScene {
                 let (x, y) = at(x, self.floor, image);
                 (x, y, image)
             });
-        let rope = self
-            .art
-            .rope_origin
-            .zip(self.art.rope.as_ref())
-            .map(|((x, y), (_, image))| (x, y, image));
+        let rope = self.rope_image();
         let pieces = self.broken.into_iter().flat_map(move |(x, age)| {
             self.art
                 .pieces

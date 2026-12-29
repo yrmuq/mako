@@ -1,0 +1,29 @@
+{
+  "config": {
+    "autostart": false,
+    "tray_animations": false,
+    "lock_window_size": false,
+    "settings_height": 667,
+    "chibi": "bear-girl",
+    "favorites": "bear-girl,builtin.lion-girl"
+  },
+  "filename": "scene.json",
+  "state": {
+    "chibis": [
+      "bear-girl",
+      "builtin.lion-girl"
+    ],
+    "version": 1,
+    "winter": {
+      "piles": [],
+      "snowman": null
+    }
+  },
+  "preserve": {
+    "chibis": [
+      "bear-girl",
+      "builtin.lion-girl"
+    ],
+    "version": 1
+  }
+}

@@ -17,6 +17,15 @@ const GROUPS: &[&str] = &[
 ];
 type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
 
+fn relevant(group: &str, key: &str) -> bool {
+    GROUPS[1..].contains(&group)
+        || matches!(
+            (group, key),
+            (APPEARANCE, "color-scheme" | "accent-color")
+                | ("org.kde.kdeglobals.General", "ColorScheme")
+        )
+}
+
 pub async fn watch(sender: UnboundedSender<Message>) {
     loop {
         let _ = listen(&sender).await;
@@ -44,13 +53,7 @@ async fn listen(sender: &UnboundedSender<Message>) -> zbus::Result<()> {
             let relevant = msg
                 .body()
                 .deserialize::<(&str, &str, OwnedVariant)>()
-                .is_ok_and(|(group, key, _)| {
-                    matches!(
-                        (group, key),
-                        (APPEARANCE, "color-scheme" | "accent-color")
-                            | ("org.kde.kdeglobals.General", "ColorScheme")
-                    )
-                });
+                .is_ok_and(|(group, key, _)| relevant(group, key));
             std::future::ready(relevant.then_some(true))
         });
     let owners = proxy
@@ -100,6 +103,7 @@ fn palette(mut settings: Settings) -> Option<UiPalette> {
         let channel = |v: f64| (v * 255.0).round() as u8;
         colors.set_accent(Rgb::new(channel(r), channel(g), channel(b)));
     }
+    colors.normalize_background(false);
     Some(colors)
 }
 
@@ -107,6 +111,16 @@ fn palette(mut settings: Settings) -> Option<UiPalette> {
 mod tests {
     use super::*;
     use zbus::Str;
+
+    #[test]
+    fn color_groups_trigger_reload_before_or_after_scheme_changes() {
+        for group in &GROUPS[1..] {
+            assert!(relevant(group, "BackgroundNormal"));
+            assert!(relevant(group, "ForegroundNormal"));
+        }
+        assert!(relevant(APPEARANCE, "color-scheme"));
+        assert!(!relevant("other", "BackgroundNormal"));
+    }
 
     #[test]
     fn unknown_or_missing_preference_keeps_file_fallback() {
@@ -118,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn matching_kde_palette_keeps_custom_colors() {
+    fn matching_kde_palette_keeps_text_and_normalizes_tinted_backgrounds() {
         let settings = HashMap::from([
             (
                 APPEARANCE.into(),
@@ -133,7 +147,7 @@ mod tests {
             ),
         ]);
         let colors = palette(settings).unwrap();
-        assert_eq!(colors.window, Rgb::new(12, 23, 34));
+        assert_eq!(colors.window, Rgb::new(32, 32, 32));
         assert_eq!(colors.text, Rgb::new(236, 237, 238));
     }
 }

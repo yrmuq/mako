@@ -42,6 +42,13 @@ pub enum TestEvent {
     Rift,
 }
 
+#[derive(Clone, Copy)]
+pub enum PointerTarget {
+    Scene,
+    Pet(u64),
+    Props,
+}
+
 pub struct Instance {
     pub id: u64,
     pub app: App,
@@ -498,24 +505,54 @@ impl Game {
             .chain(self.combat.images())
     }
 
-    pub fn prop_input_bounds(&self) -> impl Iterator<Item = Rect> + '_ {
-        (0..MAX_SNOWMEN)
-            .flat_map(|slot| self.snowman_ink(slot))
-            .chain((0..MAX_SNOW_WALLS).flat_map(|slot| self.wall_ink(slot)))
-            .chain(self.festive.input_rects())
-            .chain(self.visitors.input_rects())
+    // X11 aligns every row with the monitor used to draw the entire image.
+    pub fn prop_input_bounds(&self) -> impl Iterator<Item = (Rect, f32)> + '_ {
+        let center = |(x, _, image): (i32, i32, &OverlayImage)| x as f32 + image.width as f32 * 0.5;
+        let tree = self.festive.tree_image().map(center).unwrap_or_default();
+        let santa = self.visitors.santa_image().map(center).unwrap_or_default();
+        let ufo = self.visitors.ufo_image().map(center).unwrap_or_default();
+        let star = self.sky.star_image().map(center).unwrap_or_default();
+        let rope = self.sled.rope_image().map(center);
+        let width = self.width as f32;
+        self.world
+            .winter()
+            .snowmen()
+            .flat_map(move |(slot, man)| {
+                let at = self
+                    .winter_art
+                    .snowman_center(slot, man.position * width)
+                    .unwrap_or_default();
+                self.snowman_ink(slot).map(move |rect| (rect, at))
+            })
+            .chain(
+                self.world
+                    .winter()
+                    .walls
+                    .iter()
+                    .enumerate()
+                    .flat_map(move |(slot, wall)| {
+                        let at = self
+                            .winter_art
+                            .wall_center(slot, wall.position * width)
+                            .unwrap_or_default();
+                        self.wall_ink(slot).map(move |rect| (rect, at))
+                    }),
+            )
+            .chain(self.festive.input_rects().map(move |rect| (rect, tree)))
+            .chain(self.visitors.input_rects().map(move |rect| (rect, santa)))
             .chain(
                 (!self.world.bob_unlocked())
-                    .then(|| self.visitors.ufo_input_rects())
+                    .then(|| self.visitors.ufo_input_rects().map(move |rect| (rect, ufo)))
                     .into_iter()
                     .flatten(),
             )
-            .chain(self.sky.input_bounds())
+            .chain(self.sky.input_bounds().map(move |rect| (rect, star)))
             .chain(
                 self.world
                     .winter()
                     .sled
-                    .and_then(|_| self.sled.rope_bounds()),
+                    .and_then(|_| self.sled.rope_bounds())
+                    .zip(rope),
             )
             .chain(self.gifts.input_rects(
                 &self.world,
@@ -980,6 +1017,16 @@ impl Game {
     }
 
     pub fn pointer(&mut self, screen_x: f32, screen_y: f32, kind: Pointer) {
+        self.pointer_on_window(screen_x, screen_y, kind, PointerTarget::Scene)
+    }
+
+    pub fn pointer_on_window(
+        &mut self,
+        screen_x: f32,
+        screen_y: f32,
+        kind: Pointer,
+        target: PointerTarget,
+    ) {
         let now = Instant::now();
         let point = Point::from_xy(screen_x, screen_y);
         let floor = (self.room.floor - self.bottom).max(0.0);
@@ -1078,10 +1125,14 @@ impl Game {
             return;
         }
         let index = match kind {
-            Pointer::LeftDown if self.held.is_none() => self
-                .pets
-                .iter()
-                .rposition(|pet| pet.app.hit_body(screen_x, screen_y)),
+            Pointer::LeftDown if self.held.is_none() => self.pets.iter().rposition(|pet| {
+                let receives = match target {
+                    PointerTarget::Pet(id) => pet.id == id,
+                    PointerTarget::Props => false,
+                    PointerTarget::Scene => true,
+                };
+                receives && pet.app.hit_body(screen_x, screen_y)
+            }),
             _ => self.pets.iter().position(|pet| self.held == Some(pet.id)),
         };
         if let Some(index) = index {
@@ -1110,7 +1161,11 @@ impl Game {
                     );
                 }
             }
-        } else if self.held.is_none() && matches!(kind, Pointer::LeftDown) && self.width > 0 {
+        } else if self.held.is_none()
+            && matches!(kind, Pointer::LeftDown)
+            && !matches!(target, PointerTarget::Pet(_))
+            && self.width > 0
+        {
             if let Some(dropped) =
                 self.visitors
                     .click_santa(&mut self.world, point, now, self.width)

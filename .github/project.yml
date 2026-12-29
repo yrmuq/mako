@@ -9,11 +9,14 @@ inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.mako.json, pa
 commands:
   check: sh packaging/check.sh
   appimage: sh packaging/appimage/build.sh && sh packaging/appimage/check.sh
-  flatpak: sh packaging/flatpak/build.sh "$ARCH" "$CHANNEL"
+  flatpak: bash shared-ci/desktop/cargo-flatpak.sh
+  gear: node shared-ci/desktop/gear-lever.mjs
   test: sh packaging/tests/native-flatpak.sh "$CHANNEL"
   upgrade: sh packaging/flatpak/check.sh
 desktop:
   numbered_dev: true
+  dev_id: io.github.yrmuq.mako.Devel
+  display_name: mako
   title: mako-chibis
   manifest: packaging/flatpak/io.github.yrmuq.mako.json
   remote: mako
@@ -21,6 +24,12 @@ desktop:
   key_sha256: 6b318302a463eb601b109c784f8c83ab77966e9cb6635c1811a100d745a552ae
   url: https://yrmuq.github.io/mako/
   config: mako/config.toml
+  settings:
+    area: config
+    dev_config: mako-dev/config.toml
+    resize: true
+    stable: {language: ru}
+    dev: {language: en}
   key_transition:
     from: v0.9.0
     to: v1.0.0

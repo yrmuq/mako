@@ -19,18 +19,20 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use crate::app::{startup_room, App, Pointer};
 use crate::config::Settings;
-use crate::game::{Command, Game, Startup};
+use crate::game::{Command, Game, PointerTarget, Startup};
 use crate::season::OverlayImage;
 use crate::x11_input::{Atoms, Fullscreen, InputRegion};
 use crate::Fault;
 
 struct PetWindow {
+    center: f32,
     id: u32,
     gc: u32,
     input: InputRegion,
 }
 
 struct OverlayWindow {
+    hits: Vec<(tiny_skia::Rect, f32)>,
     id: u32,
     gc: u32,
     shown: Vec<Rectangle>,
@@ -58,6 +60,7 @@ pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) ->
     let mut windows: HashMap<u64, PetWindow> = HashMap::new();
     let mut snow: Option<OverlayWindow> = None;
     let mut last = Instant::now();
+    let mut grab_offset = 0.0;
     while !game.exit {
         game.commands();
         if Instant::now() >= check_layout {
@@ -65,6 +68,7 @@ pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) ->
             let next = Layout::query(&conn, screen)?;
             if next != layout {
                 game.cancel_grab(|_, _| false);
+                grab_offset = 0.0;
                 game.set_room(next.room(), 0.0);
                 game.set_sled_monitors(next.spans());
                 if let Some(window) = snow.take() {
@@ -77,7 +81,11 @@ pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) ->
         let mode = game.input_mode();
         fullscreen.refresh(&conn, screen.root, mode);
         game.cancel_grab(|x, y| {
-            fullscreen.accepts_at(mode, x + layout.left as f32, y + layout.origin_y(x) as f32)
+            fullscreen.accepts_at(
+                mode,
+                x + layout.left as f32,
+                y + layout.origin_y(x + grab_offset) as f32,
+            )
         });
         let removed: Vec<_> = windows
             .keys()
@@ -90,7 +98,15 @@ pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) ->
             conn.destroy_window(window.id).map_err(x11)?;
         }
         while let Some(event) = conn.poll_for_event().map_err(x11)? {
-            handle(&mut game, &fullscreen, &layout, event);
+            handle(
+                &mut game,
+                &fullscreen,
+                &layout,
+                &windows,
+                snow.as_ref(),
+                &mut grab_offset,
+                event,
+            );
         }
         let now = Instant::now();
         let dt = now.saturating_duration_since(last).as_secs_f32();
@@ -113,11 +129,14 @@ pub fn run(settings: Settings, startup: Startup, commands: Receiver<Command>) ->
                 snow = Some(window);
             }
             if let Some(window) = &mut snow {
-                let input = fullscreen.overlay_region(
-                    mode,
-                    game.prop_input_bounds()
-                        .filter_map(|rect| layout.translate(rect)),
-                );
+                window.hits.clear();
+                window
+                    .hits
+                    .extend(game.prop_input_bounds().filter_map(|(rect, center)| {
+                        layout.translate(rect, center).map(|rect| (rect, center))
+                    }));
+                let input =
+                    fullscreen.overlay_region(mode, window.hits.iter().map(|&(rect, _)| rect));
                 if window.input != input {
                     input.apply(&conn, window.id).map_err(input_error)?;
                     window.input = input;
@@ -203,6 +222,7 @@ fn create_window(
         .map_err(x11)?;
     set_title(conn, window)?;
     Ok(PetWindow {
+        center: app.pet.x,
         id: window,
         gc,
         input: InputRegion::Full,
@@ -220,7 +240,8 @@ fn present(
     app.prepare();
     let frame = app.render();
     let x = app.origin_x + layout.left;
-    let y = app.origin_y + layout.origin_y(app.pet.x);
+    window.center = app.pet.x;
+    let y = app.origin_y + layout.origin_y(window.center);
     conn.configure_window(
         window.id,
         &ConfigureWindowAux::new()
@@ -273,28 +294,55 @@ fn put_bgra(
     Ok(())
 }
 
-fn handle(game: &mut Game, fullscreen: &Fullscreen, layout: &Layout, event: Event) {
-    let point = |game: &mut Game, x: i16, y: i16, kind: Pointer| {
-        let local = x as f32 - layout.left as f32;
-        game.pointer(local, y as f32 - layout.origin_y(local) as f32, kind);
-    };
-    match event {
-        Event::ButtonPress(event)
-            if event.detail == 1
+fn handle(
+    game: &mut Game,
+    fullscreen: &Fullscreen,
+    layout: &Layout,
+    windows: &HashMap<u64, PetWindow>,
+    overlay: Option<&OverlayWindow>,
+    grab_offset: &mut f32,
+    event: Event,
+) {
+    let (window, x, y, kind) = match event {
+        Event::ButtonPress(e)
+            if e.detail == 1
                 && fullscreen.accepts_at(
                     game.input_mode(),
-                    f32::from(event.root_x),
-                    f32::from(event.root_y),
+                    f32::from(e.root_x),
+                    f32::from(e.root_y),
                 ) =>
         {
-            point(game, event.root_x, event.root_y, Pointer::LeftDown)
+            (e.event, e.root_x, e.root_y, Pointer::LeftDown)
         }
-        Event::ButtonRelease(event) if event.detail == 1 => {
-            point(game, event.root_x, event.root_y, Pointer::LeftUp)
-        }
-        Event::MotionNotify(event) => point(game, event.root_x, event.root_y, Pointer::Motion),
-        _ => {}
+        Event::ButtonRelease(e) if e.detail == 1 => (e.event, e.root_x, e.root_y, Pointer::LeftUp),
+        Event::MotionNotify(e) => (e.event, e.root_x, e.root_y, Pointer::Motion),
+        _ => return,
+    };
+    let (x, y) = (f32::from(x), f32::from(y));
+    let local = x - layout.left as f32;
+    let mut target = PointerTarget::Props;
+    if matches!(kind, Pointer::LeftDown) {
+        let center = if let Some((&id, pet)) = windows.iter().find(|(_, pet)| pet.id == window) {
+            target = PointerTarget::Pet(id);
+            pet.center
+        } else if let Some(layer) = overlay.filter(|layer| layer.id == window) {
+            let Some((_, center)) = layer.hits.iter().rev().find(|(rect, _)| {
+                (rect.left().floor()..rect.right().ceil()).contains(&x)
+                    && (rect.top().floor()..rect.bottom().ceil()).contains(&y)
+            }) else {
+                return;
+            };
+            *center
+        } else {
+            return;
+        };
+        *grab_offset = center - local;
     }
+    let scene_y = layout.scene_y(local, y, *grab_offset);
+    if matches!(kind, Pointer::LeftUp) {
+        *grab_offset = 0.0;
+    }
+    game.pointer_on_window(local, scene_y, kind, target);
 }
 
 impl OverlayWindow {
@@ -340,6 +388,7 @@ impl OverlayWindow {
             id,
             gc,
             shown: Vec::new(),
+            hits: Vec::new(),
             input: InputRegion::Restricted(Vec::new()),
         })
     }
@@ -553,10 +602,14 @@ impl Layout {
             .unwrap_or(self.top)
     }
 
-    fn translate(&self, rect: tiny_skia::Rect) -> Option<tiny_skia::Rect> {
+    fn scene_y(&self, local: f32, root_y: f32, offset: f32) -> f32 {
+        root_y - self.origin_y(local + offset) as f32
+    }
+
+    fn translate(&self, rect: tiny_skia::Rect, center: f32) -> Option<tiny_skia::Rect> {
         tiny_skia::Rect::from_xywh(
             rect.left() + self.left as f32,
-            rect.top() + self.origin_y(rect.left() + rect.width() / 2.0) as f32,
+            rect.top() + self.origin_y(center) as f32,
             rect.width(),
             rect.height(),
         )
@@ -582,19 +635,25 @@ fn set_title(conn: &impl Connection, window: u32) -> Result<(), Fault> {
         .reply()
         .map_err(x11)?
         .atom;
-    conn.change_property8(PropMode::REPLACE, window, name, utf8, b"mako")
-        .map_err(x11)?;
+    conn.change_property8(
+        PropMode::REPLACE,
+        window,
+        name,
+        utf8,
+        crate::channel::NAME.as_bytes(),
+    )
+    .map_err(x11)?;
     conn.change_property8(
         PropMode::REPLACE,
         window,
         AtomEnum::WM_NAME,
         AtomEnum::STRING,
-        b"mako",
+        crate::channel::NAME.as_bytes(),
     )
     .map_err(x11)?;
-    let mut class_bytes = b"mako".to_vec();
+    let mut class_bytes = crate::channel::SLUG.as_bytes().to_vec();
     class_bytes.push(0);
-    class_bytes.extend_from_slice(b"mako");
+    class_bytes.extend_from_slice(crate::channel::SLUG.as_bytes());
     class_bytes.push(0);
     conn.change_property8(
         PropMode::REPLACE,
@@ -649,6 +708,17 @@ mod tests {
         assert_eq!(l.origin_y(1400.) + 1020, 1040);
         assert_eq!(l.origin_y(2000.) + 1020, 900);
         assert_eq!(l.left, 40);
+    }
+
+    #[test]
+    fn grab_and_overlay_rows_follow_the_rendered_center_across_the_seam() {
+        let layout = Layout::new(3840, 1440, None, vec![(0, 1920, 1080), (1920, 3840, 1440)]);
+        let offset = 1910.0 - 1925.0;
+        assert_eq!(layout.scene_y(1925.0, 990.0, offset), 1350.0);
+        assert_eq!(layout.scene_y(1930.0, 990.0, offset), 1350.0);
+        assert_eq!(layout.scene_y(1940.0, 990.0, offset), 990.0);
+        let row = tiny_skia::Rect::from_xywh(1923., 1350., 5., 1.).unwrap();
+        assert_eq!(layout.translate(row, 1910.).unwrap().top(), 990.);
     }
 
     #[test]

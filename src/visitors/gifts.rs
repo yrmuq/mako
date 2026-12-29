@@ -459,9 +459,14 @@ impl Gifts {
         world: &'a World,
         width: u32,
         floor: f32,
-    ) -> impl Iterator<Item = Rect> + 'a {
+    ) -> impl Iterator<Item = (Rect, f32)> + 'a {
         self.items(world, width, floor)
-            .flat_map(move |(_, (x, y, image))| image.hit_rows(x, y, self.art.scale))
+            .flat_map(move |(_, (x, y, image))| {
+                let center = x as f32 + image.width as f32 / 2.0;
+                image
+                    .hit_rows(x, y, self.art.scale)
+                    .map(move |rect| (rect, center))
+            })
     }
 
     fn items<'a>(

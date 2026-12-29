@@ -158,30 +158,32 @@ pub fn start(
                 Task::run(changes, Message::Render),
             )
         };
-        if let Err(e) =
-            iced_exwlshell::daemon(init, || "mako".into(), Renderer::update, Renderer::view)
-                .settings(settings)
-                // Let configure trigger the redraw so we never paint the previous size ahead of it.
-                .redraw_scope(|msg| match msg {
-                    Message::Frame(_) | Message::Window(_, _) | Message::Render(_) => Scope::None,
-                    _ => Scope::All,
-                })
-                .subscription(Renderer::subscription)
-                .scale_factor(|r: &Renderer, id| {
-                    r.current.as_ref().map_or(1., |p| p.scale_factor(id))
-                })
-                .theme(Renderer::theme)
-                .style(Renderer::style)
-                .wl_settings(ExWlSettings {
-                    shell_broadcast,
-                    keep_compositor_alive: true,
-                    layer_settings: LayerShellSettings {
-                        start_mode: StartMode::Background,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                })
-                .run()
+        if let Err(e) = iced_exwlshell::daemon(
+            init,
+            || crate::channel::NAME.into(),
+            Renderer::update,
+            Renderer::view,
+        )
+        .settings(settings)
+        // Let configure trigger the redraw so we never paint the previous size ahead of it.
+        .redraw_scope(|msg| match msg {
+            Message::Frame(_) | Message::Window(_, _) | Message::Render(_) => Scope::None,
+            _ => Scope::All,
+        })
+        .subscription(Renderer::subscription)
+        .scale_factor(|r: &Renderer, id| r.current.as_ref().map_or(1., |p| p.scale_factor(id)))
+        .theme(Renderer::theme)
+        .style(Renderer::style)
+        .wl_settings(ExWlSettings {
+            shell_broadcast,
+            keep_compositor_alive: true,
+            layer_settings: LayerShellSettings {
+                start_mode: StartMode::Background,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .run()
         {
             let _ = errors.send(Message::LayerStopped(e.to_string()));
         }

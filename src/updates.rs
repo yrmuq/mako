@@ -142,7 +142,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn links_are_limited_to_the_application_and_readme_upstreams() {
+    fn links_are_limited_to_the_application_and_bundled_component_list() {
         for part in crate::about::parts() {
             assert!(allowed_link(&part.url));
         }

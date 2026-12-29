@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -127,7 +128,12 @@ impl Save {
         }
     }
 
+    #[cfg(test)]
     fn read(path: &Path) -> io::Result<Self> {
+        Self::checked_read(path).map(|(save, _)| save)
+    }
+
+    fn checked_read(path: &Path) -> io::Result<(Self, bool)> {
         #[derive(Deserialize)]
         struct Header {
             version: serde_json::Value,
@@ -142,6 +148,10 @@ impl Save {
             ));
         }
         let mut saved: Self = serde_json::from_slice(&bytes)?;
+        if saved.winter.legacy_bag_on_sled && saved.winter.mounts.sled.is_none() {
+            saved.winter.mounts.sled = Some(Cargo::Bag);
+        }
+        let before = saved.object_count();
         if saved.winter.year.is_none() {
             saved.winter.santa_bag = None;
             saved.winter.santa_gifts.clear();
@@ -157,18 +167,21 @@ impl Save {
                     && (0.0..=SNOWMAN_SECONDS).contains(&man.seconds)
             });
         }
-        saved.winter.walls.retain(|wall| {
-            (0.0..=1.0).contains(&wall.position) && (0.0..=SNOWMAN_SECONDS).contains(&wall.seconds)
-        });
         saved.winter.walls.truncate(MAX_SNOW_WALLS);
+        for slot in (0..saved.winter.walls.len()).rev() {
+            let wall = saved.winter.walls[slot];
+            if !(0.0..=1.0).contains(&wall.position)
+                || !(0.0..=SNOWMAN_SECONDS).contains(&wall.seconds)
+            {
+                saved.winter.walls.remove(slot);
+                saved.winter.mounts.remove_wall(slot);
+            }
+        }
         saved.winter.sled = saved
             .winter
             .sled
             .filter(|sled| (0.0..=1.0).contains(&sled.position) && sled.rides < 2);
         saved.winter.santa_bag = saved.winter.santa_bag.filter(|x| (0.0..=1.0).contains(x));
-        if saved.winter.legacy_bag_on_sled && saved.winter.mounts.sled.is_none() {
-            saved.winter.mounts.sled = Some(Cargo::Bag);
-        }
         let mut mounts = std::mem::take(&mut saved.winter.mounts);
         let valid = |cargo| match cargo {
             Cargo::Bag => saved.winter.santa_bag.is_some(),
@@ -197,17 +210,33 @@ impl Save {
         });
         saved.tree = saved.tree.filter(|tree| tree.valid());
         saved.star = saved.star.filter(|x| (0.0..=1.0).contains(x));
-        Ok(saved)
+        let repaired = saved.object_count() < before;
+        Ok((saved, repaired))
     }
 
-    fn write(&self, path: &Path) -> io::Result<()> {
+    fn object_count(&self) -> usize {
+        let winter = &self.winter;
+        self.chibis.len()
+            + usize::from(self.tree.is_some())
+            + usize::from(self.star.is_some())
+            + winter.piles.len()
+            + winter.snowmen().count()
+            + winter.walls.len()
+            + usize::from(winter.sled.is_some())
+            + usize::from(winter.santa_bag.is_some())
+            + winter.santa_gifts.len()
+            + usize::from(winter.mounts.sled.is_some())
+            + winter.mounts.walls.iter().flatten().count()
+    }
+
+    fn write(&self, path: &Path, replace: bool) -> io::Result<()> {
         let directory = path.parent().expect("scene directory");
         fs::create_dir_all(directory)?;
         let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
         serde_json::to_writer(&mut temporary, self)?;
         temporary.write_all(b"\n")?;
         temporary.as_file().sync_all()?;
-        temporary.persist(path)?;
+        crate::config::persist_file(temporary, path, replace)?;
         fs::File::open(directory)?.sync_all()?;
         Ok(())
     }
@@ -216,6 +245,7 @@ impl Save {
 pub struct World {
     _lock: Option<fs::File>,
     path: Option<PathBuf>,
+    persisted: bool,
     save: Save,
     preview: Option<Save>,
     save_at: Option<Instant>,
@@ -233,28 +263,43 @@ impl World {
                 format!("Could not acquire the scene save lock: {error}"),
             )
         })?;
-        let save = match Save::read(&path) {
-            Ok(save) => save,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Save::new(default_chibi),
+        let backup_original = || {
+            backup_scene(&path).map_err(|e| {
+                Fault::new(
+                    "MAKO-WORLD-0004",
+                    format!("Could not back up the damaged scene: {e}"),
+                )
+            })
+        };
+        let (save, persisted) = match Save::checked_read(&path) {
+            Ok((save, repaired)) => {
+                if repaired {
+                    let backup = backup_original()?;
+                    save.write(&path, true).map_err(save_error)?;
+                    eprintln!(
+                        "MAKO-WORLD-0005: Invalid scene items removed. Original saved at {}",
+                        backup.display()
+                    );
+                }
+                (save, true)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
+                (Save::new(default_chibi), false)
+            }
             Err(error)
                 if matches!(
                     error.kind(),
                     io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
                 ) && error.get_ref().is_some_and(|e| e.is::<serde_json::Error>()) =>
             {
-                let backup = backup_scene(&path).map_err(|e| {
-                    Fault::new(
-                        "MAKO-WORLD-0004",
-                        format!("Could not back up the damaged scene: {e}"),
-                    )
-                })?;
+                let backup = backup_original()?;
                 eprintln!(
                     "MAKO-WORLD-0001: {error}. Original saved at {}",
                     backup.display()
                 );
                 let save = Save::new(default_chibi);
-                save.write(&path).map_err(save_error)?;
-                save
+                save.write(&path, true).map_err(save_error)?;
+                (save, true)
             }
             Err(error) => {
                 return Err(Fault::new(
@@ -265,6 +310,7 @@ impl World {
         };
         Ok(Self {
             path: Some(path),
+            persisted,
             _lock: Some(lock),
             save,
             preview: None,
@@ -277,6 +323,7 @@ impl World {
         Self {
             _lock: None,
             path: None,
+            persisted: false,
             save: Save::new(default_chibi),
             preview: None,
             save_at: None,
@@ -335,11 +382,12 @@ impl World {
             .ok_or_else(|| save_error(io::Error::other("No writable scene")))?;
         let previous = self.save.chibis.clone();
         self.save.chibis.retain(|entry| entry != id);
-        if let Err(error) = self.save.write(path) {
+        if let Err(error) = self.save.write(path, self.persisted) {
             self.save.chibis = previous;
             self.save_at = Some(Instant::now());
             return Err(save_error(error));
         }
+        self.persisted = true;
         if let Err(error) = delete(id) {
             self.save.chibis = previous;
             self.save_at = Some(Instant::now());
@@ -430,8 +478,11 @@ impl World {
 
     fn flush(&mut self) {
         if let Some(path) = self.path.as_ref().filter(|_| self.save_at.is_some()) {
-            match self.save.write(path) {
-                Ok(()) => self.save_at = None,
+            match self.save.write(path, self.persisted) {
+                Ok(()) => {
+                    self.persisted = true;
+                    self.save_at = None;
+                }
                 Err(error) => {
                     eprintln!("MAKO-WORLD-0002: Could not save the scene: {error}");
                     self.save_at = Some(Instant::now() + Duration::from_secs(10));
@@ -463,6 +514,7 @@ fn scene_lock(path: &Path) -> io::Result<fs::File> {
     fs::create_dir_all(directory)?;
     let lock = fs::OpenOptions::new()
         .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .create(true)
         .truncate(false)
         .open(path.with_extension("lock"))?;
@@ -491,12 +543,73 @@ fn scene_path() -> PathBuf {
                 .join(".local")
                 .join("state")
         });
-    state.join("mako").join("scene.json")
+    state.join(crate::channel::SLUG).join("scene.json")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dangling_scene_link_is_not_treated_as_an_empty_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.json");
+        std::os::unix::fs::symlink("missing.json", &path).unwrap();
+        assert!(World::open(path.clone(), "bear").is_err());
+        assert!(path.is_symlink());
+    }
+
+    #[test]
+    fn first_save_and_retries_preserve_a_scene_that_appeared_after_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.json");
+        let mut world = World::open(path.clone(), "bear").unwrap();
+        fs::write(&path, "other scene").unwrap();
+        world.add("cat".into());
+        assert!(world.save_at.is_some());
+        drop(world);
+        assert_eq!(fs::read_to_string(path).unwrap(), "other scene");
+    }
+
+    #[test]
+    fn damaged_wall_is_backed_up_and_the_other_wall_keeps_its_cargo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.json");
+        let mut scene = Save::new("bear");
+        scene.winter.year = Some(2032);
+        scene.winter.santa_bag = Some(0.1);
+        scene.winter.snowman = Some(Snowman {
+            position: 0.6,
+            seconds: 45.0,
+        });
+        scene.winter.walls = [1.1, 0.6]
+            .map(|position| SnowWall {
+                position,
+                seconds: SNOWMAN_SECONDS,
+                slope_right: false,
+            })
+            .into();
+        scene.winter.mounts.walls = [Some(Cargo::Bag), Some(Cargo::Snowman(0))];
+        scene.write(&path, false).unwrap();
+        let original = fs::read(&path).unwrap();
+        for _ in 0..2 {
+            let world = World::open(path.clone(), "bear").unwrap();
+            assert_eq!(world.winter().walls.len(), 1);
+            assert_eq!(world.winter().walls[0].position, 0.6);
+            assert_eq!(world.winter().mounts.walls, [Some(Cargo::Snowman(0)), None]);
+        }
+        let backups: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("scene-damaged-")
+            })
+            .map(|e| fs::read(e.path()).unwrap())
+            .collect();
+        assert_eq!(backups, [original]);
+    }
 
     #[test]
     fn exclusive_scene_and_damaged_save_recovery() {
@@ -595,7 +708,7 @@ mod tests {
         .unwrap();
         let save = Save::read(&path).unwrap();
         assert_eq!(save.winter.mounts.sled, Some(Cargo::Bag));
-        save.write(&path).unwrap();
+        save.write(&path, true).unwrap();
         assert_eq!(
             Save::read(&path).unwrap().winter.mounts.sled,
             Some(Cargo::Bag)
