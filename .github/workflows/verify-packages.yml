@@ -36,7 +36,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /desktop/install.sh
-            /desktop/tagged-flatpak.sh
+            /desktop/cargo/tagged-flatpak.sh
           persist-credentials: false
       - name: Install Plasma, Flatpak and Papirus on the test host
         run: sh shared-ci/desktop/install.sh dbus-daemon flatpak ostree kwin-wayland plasma-desktop papirus-icon-theme strace
@@ -45,7 +45,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_NAME: Mako
           APP_ID: io.github.yrmuq.mako
-        run: bash shared-ci/desktop/tagged-flatpak.sh download
+        run: bash shared-ci/desktop/cargo/tagged-flatpak.sh download
       - name: Inspect the Flatpak tray popup and icon lookup in Plasma
         env:
           KDE_FULL_SESSION: "true"

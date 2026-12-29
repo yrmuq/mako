@@ -67,5 +67,5 @@ cp "$ROOT/resources/icon.svg" "$APPDIR/mako.svg"
 rsvg-convert -w 256 -h 256 "$APPDIR/mako.svg" -o "$APPDIR/mako.png"
 cp "$APPDIR/mako.png" "$APPDIR/.DirIcon"
 
-python3 shared-ci/desktop/cargo-package.py appimage "$CHANNEL" "$APPDIR"
+python3 shared-ci/desktop/cargo/package.py appimage "$CHANNEL" "$APPDIR"
 sh shared-ci/desktop/appimage.sh "$APPDIR"

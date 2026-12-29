@@ -1,5 +1,6 @@
 # Map
 
+- `desktop/cargo/` in `yrmuq/.github` handles packaging, upgrade checks and profile isolation. The project selects it with `desktop.package_layout` in `.github/project.yml`.
 - `src/channel.rs` — stable and development display names, launcher IDs and storage names.
 - `src/lib.rs` — launch arguments and native desktop session selection.
 - `src/sim.rs` — pet activity, floor and screen edges. No display code.
