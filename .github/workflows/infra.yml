@@ -1,7 +1,7 @@
 name: Infrastructure
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, ci/release]
     paths: ['.github/**', 'renovate.json']
 permissions:
   contents: read
